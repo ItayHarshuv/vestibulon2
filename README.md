@@ -68,3 +68,24 @@ If you prefer to run everything on your machine:
 
 1) Create `.env` from `.env.example` and ensure `DATABASE_URL` points to a reachable Postgres (example uses `localhost:5432`).\n+2) Start a local Postgres (or use `./start-database.sh`).\n+3) Run `npm install` then `npm run dev`.
 
+
+## Railway production deployment
+
+The `web` service serves the React build and API from one origin using
+`npm run build` and `npm start`. It listens on Railway's `PORT` (default 3000).
+`GET /health` is the service health check. Railway service settings configure
+build/start commands, health checks, restart policy, and disabled sleeping.
+
+Set the database, WorkOS, session, and VAPID variables from `.env.example` in
+Railway. Use the hosted database URL, never a localhost URL. Keep VAPID and
+session secrets stable across deploys. `ENABLE_PUSH_SCHEDULER=true` enables the
+internal reminder scheduler, which polls every 15 seconds with overlap
+protection and database deduplication. Run one replica. Reminders currently
+match the scheduled minute; downtime covering that minute can miss a reminder.
+
+Deploy local changes with `npx @railway/cli up` after linking the Railway project.
+The Railway upload excludes local environment files, native app folders, Git,
+and dependencies through `.railwayignore`. Native app builds must set
+`VITE_API_BASE_URL` to the Railway HTTPS URL, then sync/rebuild Capacitor.
+Browser push subscriptions belong to their original website origin, so users
+must enable notifications again when moving to a new hostname.
