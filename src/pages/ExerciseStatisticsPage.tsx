@@ -97,7 +97,9 @@ export function ExerciseStatisticsPage() {
     ];
   }, [patients, user]);
   const selectedPatient = useMemo(
-    () => selectableUsers.find((patient) => patient.id === selectedPatientId) ?? null,
+    () =>
+      selectableUsers.find((patient) => patient.id === selectedPatientId) ??
+      null,
     [selectableUsers, selectedPatientId],
   );
 
@@ -132,10 +134,15 @@ export function ExerciseStatisticsPage() {
           throw new Error("Failed to fetch clinician patients");
         }
 
-        const parsed = clinicianPatientsResponseSchema.safeParse(await response.json());
+        const parsed = clinicianPatientsResponseSchema.safeParse(
+          await response.json(),
+        );
         if (!parsed.success) {
           throw new Error(
-            getZodErrorMessage(parsed.error, "Invalid clinician patients response"),
+            getZodErrorMessage(
+              parsed.error,
+              "Invalid clinician patients response",
+            ),
           );
         }
 
@@ -148,7 +155,9 @@ export function ExerciseStatisticsPage() {
           if (
             currentSelectedPatientId &&
             (currentSelectedPatientId === user.id ||
-              parsed.data.patients.some((patient) => patient.id === currentSelectedPatientId))
+              parsed.data.patients.some(
+                (patient) => patient.id === currentSelectedPatientId,
+              ))
           ) {
             return currentSelectedPatientId;
           }
@@ -228,10 +237,15 @@ export function ExerciseStatisticsPage() {
           throw new Error("Failed to fetch exercise statistics");
         }
 
-        const parsed = exerciseStatisticsResponseSchema.safeParse(await response.json());
+        const parsed = exerciseStatisticsResponseSchema.safeParse(
+          await response.json(),
+        );
         if (!parsed.success) {
           throw new Error(
-            getZodErrorMessage(parsed.error, "Invalid exercise statistics response"),
+            getZodErrorMessage(
+              parsed.error,
+              "Invalid exercise statistics response",
+            ),
           );
         }
 
@@ -367,7 +381,10 @@ export function ExerciseStatisticsPage() {
       };
     }
 
-    const daysBackByFilter: Record<Exclude<DateFilterOption, "allTime" | "custom">, number> = {
+    const daysBackByFilter: Record<
+      Exclude<DateFilterOption, "allTime" | "custom">,
+      number
+    > = {
       today: 0,
       lastTwoDays: 1,
       lastWeek: 6,
@@ -393,7 +410,8 @@ export function ExerciseStatisticsPage() {
 
         const days = series.days.filter(
           (day) =>
-            day.date >= selectedRange.startDate && day.date <= selectedRange.endDate,
+            day.date >= selectedRange.startDate &&
+            day.date <= selectedRange.endDate,
         );
 
         if (days.length === 0 || !days.some((day) => day.plannedReps > 0)) {
@@ -411,7 +429,10 @@ export function ExerciseStatisticsPage() {
   }, [dateFilter, exercises, selectedRange.endDate, selectedRange.startDate]);
 
   const rangeError =
-    dateFilter === "custom" && customStartDate && customEndDate && customStartDate > customEndDate
+    dateFilter === "custom" &&
+    customStartDate &&
+    customEndDate &&
+    customStartDate > customEndDate
       ? "תאריך התחלה חייב להיות מוקדם או שווה לתאריך הסיום"
       : null;
 
@@ -465,8 +486,6 @@ export function ExerciseStatisticsPage() {
       dir="rtl"
       className="mx-auto min-h-[calc(100vh-4rem)] max-w-4xl bg-white px-4 py-6 sm:px-6"
     >
-
-
       {user?.role === "clinician" && (
         <section className="mt-6 rounded-2xl border border-gray-200 bg-white p-4 shadow-sm sm:p-6">
           <button
@@ -551,7 +570,9 @@ export function ExerciseStatisticsPage() {
               key={option.value}
               className="flex cursor-pointer items-center justify-between gap-4 px-4 py-4 sm:px-6"
             >
-              <span className="text-xl font-semibold text-gray-900">{option.label}</span>
+              <span className="text-xl font-semibold text-gray-900">
+                {option.label}
+              </span>
               <input
                 type="radio"
                 name="exercise-statistics-date-filter"
@@ -588,56 +609,64 @@ export function ExerciseStatisticsPage() {
               </label>
             </div>
 
-            {rangeError && <p className="mt-3 text-sm text-red-700">{rangeError}</p>}
+            {rangeError && (
+              <p className="mt-3 text-sm text-red-700">{rangeError}</p>
+            )}
           </div>
         )}
       </section>
 
-      {!loading && !error && exercises.length > 0 && !rangeError && filteredExercises.length > 0 && (
-        <section className="mt-6 rounded-2xl border border-gray-200 bg-white p-4 shadow-sm sm:p-6">
-          <div className="flex flex-col gap-1">
-            <h2 className="text-2xl font-bold text-gray-900">
-              סטטיסטיקות ביצוע תרגולים של {selectedRangeLabel}
-            </h2>
-            {selectedPatient && (
-              <p className="text-sm font-medium text-gray-700">
-                מטופל/ת נבחר/ה: {selectedPatient.username}
-              </p>
-            )}
-            <p className="text-sm text-gray-600">{selectedRangeLabel}</p>
-          </div>
-
-          <div className="mt-5 overflow-hidden rounded-2xl border border-gray-100">
-            <div className="grid grid-cols-[1.3fr_1fr_1fr] gap-4 bg-gray-50 px-4 py-3 text-sm font-bold text-gray-900 sm:grid-cols-[1.6fr_1fr_1fr] sm:px-6">
-              <p className="text-right">שם התרגיל</p>
-              <p className="text-center">חזרות שנעשו / סך החזרות</p>
-              <p className="text-center">חזרות שנעשו באחוזים</p>
+      {!loading &&
+        !error &&
+        exercises.length > 0 &&
+        !rangeError &&
+        filteredExercises.length > 0 && (
+          <section className="mt-6 rounded-2xl border border-gray-200 bg-white p-4 shadow-sm sm:p-6">
+            <div className="flex flex-col gap-1">
+              <h2 className="text-2xl font-bold text-gray-900">
+                סטטיסטיקות ביצוע תרגולים של {selectedRangeLabel}
+              </h2>
+              {selectedPatient && (
+                <p className="text-sm font-medium text-gray-700">
+                  מטופל/ת נבחר/ה: {selectedPatient.username}
+                </p>
+              )}
+              <p className="text-sm text-gray-600">{selectedRangeLabel}</p>
             </div>
 
-            <div className="divide-y divide-gray-100">
-              {exerciseSummaries.map((summary) => (
-                <div
-                  key={summary.exerciseName}
-                  className="grid grid-cols-[1.3fr_1fr_1fr] gap-4 px-4 py-3 text-lg font-semibold text-gray-900 sm:grid-cols-[1.6fr_1fr_1fr] sm:px-6"
-                >
-                  <p className="text-right">{summary.exerciseName}</p>
-                  <p className="text-center">
-                    {summary.completedReps}/{summary.plannedReps}
-                  </p>
-                  <p className="text-center">{summary.completionRate}%</p>
-                </div>
-              ))}
+            <div className="mt-5 overflow-hidden rounded-2xl border border-gray-100">
+              <div className="grid grid-cols-[1.3fr_1fr_1fr] gap-4 bg-gray-50 px-4 py-3 text-sm font-bold text-gray-900 sm:grid-cols-[1.6fr_1fr_1fr] sm:px-6">
+                <p className="text-right">שם התרגיל</p>
+                <p className="text-center">חזרות שנעשו / סך החזרות</p>
+                <p className="text-center">חזרות שנעשו באחוזים</p>
+              </div>
+
+              <div className="divide-y divide-gray-100">
+                {exerciseSummaries.map((summary) => (
+                  <div
+                    key={summary.exerciseName}
+                    className="grid grid-cols-[1.3fr_1fr_1fr] gap-4 px-4 py-3 text-lg font-semibold text-gray-900 sm:grid-cols-[1.6fr_1fr_1fr] sm:px-6"
+                  >
+                    <p className="text-right">{summary.exerciseName}</p>
+                    <p className="text-center">
+                      {summary.completedReps}/{summary.plannedReps}
+                    </p>
+                    <p className="text-center">{summary.completionRate}%</p>
+                  </div>
+                ))}
+              </div>
             </div>
-          </div>
-        </section>
-      )}
+          </section>
+        )}
 
       {loading && (
         <p className="mt-8 text-center text-lg text-gray-600">טוען נתונים...</p>
       )}
 
       {error && (
-        <p className="mt-8 rounded-md bg-red-50 p-3 text-center text-red-700">{error}</p>
+        <p className="mt-8 rounded-md bg-red-50 p-3 text-center text-red-700">
+          {error}
+        </p>
       )}
 
       {!loading && !error && exercises.length === 0 && (
@@ -648,19 +677,30 @@ export function ExerciseStatisticsPage() {
         </p>
       )}
 
-      {!loading && !error && exercises.length > 0 && !rangeError && filteredExercises.length === 0 && (
-        <p className="mt-8 text-center text-lg text-gray-600">
-          אין נתוני תרגול להצגה בטווח התאריכים שנבחר
-        </p>
-      )}
+      {!loading &&
+        !error &&
+        exercises.length > 0 &&
+        !rangeError &&
+        filteredExercises.length === 0 && (
+          <p className="mt-8 text-center text-lg text-gray-600">
+            אין נתוני תרגול להצגה בטווח התאריכים שנבחר
+          </p>
+        )}
 
-      {!loading && !error && exercises.length > 0 && !rangeError && filteredExercises.length > 0 && (
-        <div className="mt-6 flex flex-col gap-6">
-          {filteredExercises.map((series) => (
-            <ExerciseStatisticsChart key={series.exerciseName} series={series} />
-          ))}
-        </div>
-      )}
+      {!loading &&
+        !error &&
+        exercises.length > 0 &&
+        !rangeError &&
+        filteredExercises.length > 0 && (
+          <div className="mt-6 flex flex-col gap-6">
+            {filteredExercises.map((series) => (
+              <ExerciseStatisticsChart
+                key={series.exerciseName}
+                series={series}
+              />
+            ))}
+          </div>
+        )}
     </main>
   );
 }
