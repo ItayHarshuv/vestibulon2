@@ -57,10 +57,9 @@ Generate VAPID keys once, then configure `VAPID_PUBLIC_KEY`,
 `.env.example`. Apply the latest database migration before enabling
 notifications.
 
-The Vercel cron in `vercel.json` checks for due reminders every minute. This
-frequency requires a Vercel plan that supports per-minute cron jobs. If the
-deployment uses a different scheduler, call `GET /api/cron/push-reminders`
-every minute with `Authorization: Bearer <CRON_SECRET>`.
+Railway can check due reminders using the internal scheduler described below.
+An external scheduler can call `GET /api/cron/push-reminders` every minute
+with `Authorization: Bearer <CRON_SECRET>`.
 
 ## Local development (without Docker)
 
@@ -68,3 +67,23 @@ If you prefer to run everything on your machine:
 
 1) Create `.env` from `.env.example` and ensure `DATABASE_URL` points to a reachable Postgres (example uses `localhost:5432`).\n+2) Start a local Postgres (or use `./start-database.sh`).\n+3) Run `npm install` then `npm run dev`.
 
+
+## Railway production deployment
+
+The `web` service serves the React build and API from one origin using
+`npm run build` and `npm start`. It listens on Railway's `PORT` (default 3000).
+`GET /health` is the service health check. Railway service settings configure
+build/start commands, health checks, restart policy, and disabled sleeping.
+
+Set the database, WorkOS, session, and VAPID variables from `.env.example` in
+Railway. Use the hosted database URL, never a localhost URL. Keep VAPID and
+session secrets stable across deploys. `ENABLE_PUSH_SCHEDULER=true` enables the
+internal reminder scheduler, which polls every 15 seconds with overlap
+protection and database deduplication. Run one replica. Reminders currently
+match the scheduled minute; downtime covering that minute can miss a reminder.
+
+The Railway production service deploys pushes to GitHub's `main` branch.
+Native app builds must set
+`VITE_API_BASE_URL` to the Railway HTTPS URL, then sync/rebuild Capacitor.
+Browser push subscriptions belong to their original website origin, so users
+must enable notifications again when moving to a new hostname.

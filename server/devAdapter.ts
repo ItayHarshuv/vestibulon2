@@ -21,7 +21,10 @@ function buildQuery(url: URL): VercelRequest["query"] {
   }
 
   return Object.fromEntries(
-    Array.from(grouped.entries()).map(([key, values]) => [key, toSingleOrArray(values)]),
+    Array.from(grouped.entries()).map(([key, values]) => [
+      key,
+      toSingleOrArray(values),
+    ]),
   );
 }
 
@@ -72,7 +75,11 @@ export async function callVercelApiHandler(
   const requestUrl = new URL(req.url ?? "/", "http://localhost");
   const vercelReq = req as VercelRequest;
 
-  vercelReq.query = buildQuery(requestUrl);
+  Object.defineProperty(vercelReq, "query", {
+    value: buildQuery(requestUrl),
+    configurable: true,
+    writable: true,
+  });
   vercelReq.body = await readJsonBody(req);
 
   const vercelRes = withVercelResponse(res);
