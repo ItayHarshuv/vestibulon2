@@ -25,6 +25,7 @@ import {
   type UpdatePerformedRepBody,
   updatePerformedRepBodySchema,
 } from "../src/lib/validation.js";
+import { exceedsRecommendedSymptoms } from "../src/lib/workout-tempo.js";
 
 async function updatePerformedRepAndPoints(
   userId: string,
@@ -34,12 +35,8 @@ async function updatePerformedRepAndPoints(
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${userId}))`);
     const currentRows = await tx
       .select({
-        startTime: performedReps.startTime,
-        endTime: performedReps.endTime,
-        restTime: performedReps.restTime,
-        scheduledDate: performedReps.scheduledDate,
-        sessionIndex: performedReps.sessionIndex,
-        treatmentPlanExerciseId: performedReps.treatmentPlanExerciseId,
+        rep: performedReps,
+        recommendedVAS: treatmentPlanExercises.recommendedVAS,
         treatmentPlanId: treatmentPlanExercises.treatmentPlanId,
         expectedExerciseReps: treatmentPlanExercises.repsPerSession,
       })
@@ -55,8 +52,9 @@ async function updatePerformedRepAndPoints(
         ),
       )
       .limit(1);
-    const current = currentRows[0];
-    if (!current) return null;
+    const record = currentRows[0];
+    if (!record) return null;
+    const current = record.rep;
 
     const values: {
       endTime?: Date;
@@ -67,15 +65,23 @@ async function updatePerformedRepAndPoints(
       nausea?: number;
       generalDifficulty?: number;
     } = {};
-    const newlyCompleted =
-      body.numberOfSeconds !== undefined && current.endTime === null;
+    const completesCountdown =
+      body.countdownEndedAt !== undefined || body.numberOfSeconds !== undefined;
+    const newlyCompleted = completesCountdown && current.endTime === null;
     if (newlyCompleted) {
+      const now = Date.now();
+      const countdownEndedAt =
+        body.countdownEndedAt === undefined
+          ? now
+          : Date.parse(body.countdownEndedAt);
       values.endTime = new Date(
-        current.startTime.getTime() + body.numberOfSeconds! * 1000,
+        Math.max(current.startTime.getTime(), Math.min(countdownEndedAt, now)),
       );
     }
-    if (body.bpmEndOfRep !== undefined) values.bpmEndOfRep = body.bpmEndOfRep;
-    if (body.flagPaused !== undefined) values.flagPaused = body.flagPaused;
+    if (!completesCountdown || newlyCompleted) {
+      if (body.bpmEndOfRep !== undefined) values.bpmEndOfRep = body.bpmEndOfRep;
+      if (body.flagPaused !== undefined) values.flagPaused = body.flagPaused;
+    }
     if (
       body.finalizeRest === true &&
       current.endTime !== null &&
@@ -92,11 +98,15 @@ async function updatePerformedRepAndPoints(
       values.generalDifficulty = body.generalDifficulty;
     }
 
-    const updatedRows = await tx
-      .update(performedReps)
-      .set(values)
-      .where(eq(performedReps.id, body.performedRepId))
-      .returning();
+    let updatedRep = current;
+    if (Object.keys(values).length > 0) {
+      const [updated] = await tx
+        .update(performedReps)
+        .set(values)
+        .where(eq(performedReps.id, body.performedRepId))
+        .returning();
+      updatedRep = updated ?? current;
+    }
     let pointsAwarded = 0;
     let totalPoints: number | null = null;
 
@@ -106,7 +116,7 @@ async function updatePerformedRepAndPoints(
         current.scheduledDate &&
         current.sessionIndex !== null &&
         current.treatmentPlanExerciseId !== null &&
-        current.treatmentPlanId !== null
+        record.treatmentPlanId !== null
       ) {
         const [exerciseCompleted, sessionCompleted, sessionExpected] =
           await Promise.all([
@@ -144,13 +154,13 @@ async function updatePerformedRepAndPoints(
               .where(
                 eq(
                   treatmentPlanExercises.treatmentPlanId,
-                  current.treatmentPlanId,
+                  record.treatmentPlanId,
                 ),
               ),
           ]);
         if (
           Number(exerciseCompleted[0]?.count ?? 0) >=
-          (current.expectedExerciseReps ?? Number.POSITIVE_INFINITY)
+          (record.expectedExerciseReps ?? Number.POSITIVE_INFINITY)
         ) {
           pointsAwarded += 100;
         }
@@ -169,9 +179,28 @@ async function updatePerformedRepAndPoints(
       totalPoints = updatedUsers[0]?.points ?? null;
     }
 
+    if (completesCountdown && !newlyCompleted) {
+      const [user] = await tx
+        .select({ points: users.points })
+        .from(users)
+        .where(eq(users.workosUserId, userId));
+      totalPoints = user?.points ?? null;
+    }
+
+    const symptomWarningThreshold =
+      record.recommendedVAS !== null &&
+      exceedsRecommendedSymptoms(
+        record.recommendedVAS,
+        updatedRep.dizziness,
+        updatedRep.nausea,
+        updatedRep.generalDifficulty,
+      )
+        ? record.recommendedVAS
+        : null;
+
     return {
-      id: body.performedRepId,
-      ...updatedRows[0],
+      ...updatedRep,
+      symptomWarningThreshold,
       pointsAwarded,
       totalPoints,
     };
@@ -203,7 +232,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       );
       if (!accessible) {
         res.status(targetUserId === userId ? 404 : 403).json({
-          error: targetUserId === userId ? "User profile not found" : "Forbidden",
+          error:
+            targetUserId === userId ? "User profile not found" : "Forbidden",
         });
         return;
       }
@@ -331,10 +361,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         .orderBy(desc(performedReps.endTime), desc(performedReps.id))
         .limit(1);
       const previousCompleted = previousCompletedRows[0];
-      if (
-        previousCompleted?.endTime &&
-        previousCompleted.restTime === null
-      ) {
+      if (previousCompleted?.endTime && previousCompleted.restTime === null) {
         await db
           .update(performedReps)
           .set({

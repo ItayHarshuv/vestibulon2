@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useAuth } from "~/auth/AuthProvider";
 import { Metronome } from "~/components/Metronome";
+import { WorkoutTarget } from "~/components/WorkoutTarget";
 import { getExerciseTemplateByName } from "~/data/content";
 import { apiFetch } from "~/lib/api";
 import {
@@ -10,15 +11,9 @@ import {
   getZodErrorMessage,
   prescribedExerciseRouteParamsSchema,
   prescribedExercisesResponseSchema,
-  todayRepsResponseSchema,
   updatePerformedRepResponseSchema,
 } from "~/lib/validation";
-
-const startedWorkoutKeys = new Set<string>();
-
-function getPracticeTimeKey(date: Date) {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}-${String(date.getHours()).padStart(2, "0")}-${String(date.getMinutes()).padStart(2, "0")}`;
-}
+import { normalizeWorkoutTempo, walkingDirectionExercise } from "~/lib/workout-tempo";
 
 function isPracticeTimeKey(value: string | null): value is string {
   return value !== null && /^\d{4}-\d{2}-\d{2}-\d{2}-\d{2}$/.test(value);
@@ -38,16 +33,22 @@ export function WorkoutPage() {
   const [currentBpm, setCurrentBpm] = useState(120);
   const [currentRepNumber, setCurrentRepNumber] = useState(1);
   const [activePerformedRepId, setActivePerformedRepId] = useState<number | null>(null);
-  const [workoutStartTimestampMs, setWorkoutStartTimestampMs] = useState<
-    number | null
-  >(null);
+  const [startError, setStartError] = useState(false);
+  const [completionError, setCompletionError] = useState(false);
   const hasLoggedCountdownEndRef = useRef(false);
   const hasCreatedPerformedRepRef = useRef(false);
   const hasPausedInPerformedRepRef = useRef(false);
-  const hasNavigatedToFinishRef = useRef(false);
-  const fallbackWorkoutStartTimestampRef = useRef<number>(Date.now());
+  const countdownEndedAtRef = useRef<string | null>(null);
   const initializedPrescribedExerciseIdRef = useRef<number | null>(null);
   const clientRequestIdRef = useRef<string>(crypto.randomUUID());
+  const isMountedRef = useRef(false);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const routeParamsResult = useMemo(
     () => prescribedExerciseRouteParamsSchema.safeParse({ prescribedExerciseId }),
@@ -119,130 +120,41 @@ export function WorkoutPage() {
     initializedPrescribedExerciseIdRef.current = prescribedExercise.id;
 
     setRemainingSeconds(prescribedExercise.numberOfSeconds);
-    setCurrentBpm(prescribedExercise.metronomeBpmTemp ?? prescribedExercise.metronomeBpm);
+    setCurrentBpm(
+      normalizeWorkoutTempo(
+        prescribedExercise.exerciseName,
+        prescribedExercise.metronomeBpmTemp ?? prescribedExercise.metronomeBpm,
+      ),
+    );
     setIsPaused(false);
     hasLoggedCountdownEndRef.current = false;
     hasCreatedPerformedRepRef.current = false;
     hasPausedInPerformedRepRef.current = false;
-    hasNavigatedToFinishRef.current = false;
+    countdownEndedAtRef.current = null;
     setActivePerformedRepId(null);
     setCurrentRepNumber(1);
-    setWorkoutStartTimestampMs(null);
-    fallbackWorkoutStartTimestampRef.current = Date.now();
     clientRequestIdRef.current = crypto.randomUUID();
   }, [prescribedExercise]);
 
   useEffect(() => {
-    if (!prescribedExercise || isLoading || !user) return;
+    if (activePerformedRepId === null || isPaused || remainingSeconds <= 0) return;
 
-    void (async () => {
-      try {
-        const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-        const response = await apiFetch(
-          `/api/today-reps?timeZone=${encodeURIComponent(timeZone)}`,
-        );
-
-        if (!response.ok) {
-          throw new Error("Failed to fetch today's reps");
-        }
-
-        const todayRepsResult = todayRepsResponseSchema.safeParse(
-          await response.json(),
-        );
-        if (!todayRepsResult.success) {
-          throw new Error(
-            getZodErrorMessage(
-              todayRepsResult.error,
-              "Invalid today's reps response",
-            ),
-          );
-        }
-
-        const now = new Date();
-        const scheduledRows = todayRepsResult.data
-          .filter((row) => !row.isSuperseded)
-          .map((row) => ({
-            ...row,
-            practiceDate: new Date(row.practiceTime),
-          }));
-        const pastOrCurrentRows = scheduledRows.filter(
-          (row) => row.practiceDate <= now,
-        );
-        const latestScheduledRow = pastOrCurrentRows[pastOrCurrentRows.length - 1];
-        const latestDuePracticeTimeKey = latestScheduledRow
-          ? getPracticeTimeKey(latestScheduledRow.practiceDate)
-          : null;
-
-        const currentSessionPracticeTimeKey = (() => {
-          if (latestDuePracticeTimeKey) {
-            const latestDuePendingRow = scheduledRows.find(
-              (row) =>
-                getPracticeTimeKey(row.practiceDate) === latestDuePracticeTimeKey &&
-                row.performedRepId === null,
-            );
-
-            if (latestDuePendingRow) {
-              return latestDuePracticeTimeKey;
-            }
-          }
-
-          const nextPendingRow = scheduledRows.find(
-            (row) => row.practiceDate > now && row.performedRepId === null,
-          );
-          return nextPendingRow
-            ? getPracticeTimeKey(nextPendingRow.practiceDate)
-            : null;
-        })();
-        const selectedSessionPracticeTimeKey =
-          requestedPracticeTimeKey ?? currentSessionPracticeTimeKey;
-
-        if (selectedSessionPracticeTimeKey === null) {
-          setCurrentRepNumber(1);
-          return;
-        }
-
-        const completedCurrentExerciseReps = todayRepsResult.data.filter(
-          (row) =>
-            row.exerciseName === prescribedExercise.exerciseName &&
-            getPracticeTimeKey(new Date(row.practiceTime)) ===
-              selectedSessionPracticeTimeKey &&
-            row.performedRepId !== null,
-        ).length;
-
-        setCurrentRepNumber(
-          Math.min(completedCurrentExerciseReps + 1, prescribedExercise.numberOfRepetions),
-        );
-      } catch (fetchError) {
-        console.error("Error loading workout rep number:", fetchError);
-        setCurrentRepNumber(1);
+    const timerId = window.setTimeout(() => {
+      if (remainingSeconds === 1) {
+        countdownEndedAtRef.current = new Date().toISOString();
       }
-    })();
-  }, [isLoading, prescribedExercise, requestedPracticeTimeKey, user]);
-
-  useEffect(() => {
-    if (!prescribedExercise || isPaused || remainingSeconds <= 0) return;
-
-    const timerId = window.setInterval(() => {
-      setRemainingSeconds((previousSeconds) =>
-        Math.max(0, previousSeconds - 1),
-      );
+      setRemainingSeconds(remainingSeconds - 1);
     }, 1000);
 
-    return () => {
-      window.clearInterval(timerId);
-    };
-  }, [isPaused, prescribedExercise, remainingSeconds]);
+    return () => window.clearTimeout(timerId);
+  }, [activePerformedRepId, isPaused, remainingSeconds]);
 
   useEffect(() => {
-    if (!prescribedExercise || isLoading || !user || hasCreatedPerformedRepRef.current) {
+    if (!prescribedExercise || isLoading || !user || startError || hasCreatedPerformedRepRef.current) {
       return;
     }
 
-    const startKey = `${location.key}:${prescribedExercise.id}`;
-    if (startedWorkoutKeys.has(startKey)) return;
-
     hasCreatedPerformedRepRef.current = true;
-    startedWorkoutKeys.add(startKey);
 
     void (async () => {
       try {
@@ -270,37 +182,33 @@ export function WorkoutPage() {
           );
         }
 
+        if (!isMountedRef.current) return;
+        setCurrentRepNumber(dataResult.data.repIndex ?? 1);
         setActivePerformedRepId(dataResult.data.id);
-        const parsedStartTimestamp = Date.parse(dataResult.data.startTime);
-        if (!Number.isNaN(parsedStartTimestamp)) {
-          setWorkoutStartTimestampMs(parsedStartTimestamp);
-          return;
-        }
-
-        setWorkoutStartTimestampMs(fallbackWorkoutStartTimestampRef.current);
       } catch (err) {
-        startedWorkoutKeys.delete(startKey);
         hasCreatedPerformedRepRef.current = false;
+        if (isMountedRef.current) setStartError(true);
         console.error("Error creating performed rep record:", err);
       }
     })();
-  }, [isLoading, location.key, prescribedExercise, requestedPracticeTimeKey, user]);
+  }, [isLoading, prescribedExercise, requestedPracticeTimeKey, startError, user]);
 
   useEffect(() => {
     if (
       !prescribedExercise ||
       remainingSeconds !== 0 ||
+      completionError ||
       hasLoggedCountdownEndRef.current ||
-      hasNavigatedToFinishRef.current
+      activePerformedRepId === null
     ) {
       return;
     }
 
-    if (activePerformedRepId === null) return;
     hasLoggedCountdownEndRef.current = true;
 
     const completedBpm = currentBpm;
-    const durationSeconds = prescribedExercise.numberOfSeconds;
+    countdownEndedAtRef.current ??= new Date().toISOString();
+    const countdownEndedAt = countdownEndedAtRef.current;
     const flagPaused = hasPausedInPerformedRepRef.current;
 
     void (async () => {
@@ -309,7 +217,7 @@ export function WorkoutPage() {
           method: "PATCH",
           body: JSON.stringify({
             performedRepId: activePerformedRepId,
-            numberOfSeconds: durationSeconds,
+            countdownEndedAt,
             bpmEndOfRep: completedBpm,
             flagPaused,
           }),
@@ -326,62 +234,44 @@ export function WorkoutPage() {
           );
         }
 
-        if (updateResult.data.totalPoints !== null && updateResult.data.totalPoints !== undefined) {
-          setUserPoints(updateResult.data.totalPoints);
+        const { endTime, totalPoints } = updateResult.data;
+        const completedAt = endTime instanceof Date ? endTime.getTime() : Date.parse(endTime ?? "");
+        if (!Number.isFinite(completedAt)) {
+          throw new Error("The workout completion was not confirmed");
         }
-      } catch (err) {
-        console.error("Error updating performed rep record:", err);
-      } finally {
-        hasNavigatedToFinishRef.current = true;
-        const completedWorkoutEndTimestampMs =
-          (workoutStartTimestampMs ?? fallbackWorkoutStartTimestampRef.current) +
-          durationSeconds * 1000;
+
+        if (!isMountedRef.current) return;
+        if (totalPoints != null) setUserPoints(totalPoints);
+
         const nextUrl =
           requestedPracticeTimeKey === null
             ? `/workout-finish/${prescribedExercise.id}/${activePerformedRepId}`
             : `/workout-finish/${prescribedExercise.id}/${activePerformedRepId}?practiceTimeKey=${encodeURIComponent(requestedPracticeTimeKey)}`;
         void navigate(nextUrl, {
-          state: {
-            workoutEndTimestampMs: completedWorkoutEndTimestampMs,
-            workoutStartTimestampMs:
-              workoutStartTimestampMs ??
-              fallbackWorkoutStartTimestampRef.current,
-          },
+          replace: true,
+          state: { workoutEndTimestampMs: completedAt },
         });
+      } catch (err) {
+        hasLoggedCountdownEndRef.current = false;
+        if (isMountedRef.current) setCompletionError(true);
+        console.error("Error updating performed rep record:", err);
       }
     })();
   }, [
     activePerformedRepId,
+    completionError,
     currentBpm,
     navigate,
     prescribedExercise,
     requestedPracticeTimeKey,
     remainingSeconds,
-    workoutStartTimestampMs,
+    setUserPoints,
   ]);
 
   const exerciseTemplate = useMemo(() => {
     if (!prescribedExercise) return null;
     return getExerciseTemplateByName(prescribedExercise.exerciseName);
   }, [prescribedExercise]);
-
-  const handleMetronomeBpmChange = useCallback(
-    (nextBpm: number) => {
-      setCurrentBpm(nextBpm);
-
-      if (!prescribedExercise || !user) return;
-
-      setPrescribedExercise((previousPrescribedExercise) => {
-        if (!previousPrescribedExercise) return previousPrescribedExercise;
-        return {
-          ...previousPrescribedExercise,
-          metronomeBpmTemp: nextBpm,
-        };
-      });
-
-    },
-    [prescribedExercise, user],
-  );
 
   if (loading) {
     return (
@@ -420,7 +310,11 @@ export function WorkoutPage() {
     );
   }
 
-  const isCountdownRunning = !isPaused && remainingSeconds > 0;
+  const isCountdownRunning = activePerformedRepId !== null && !isPaused && remainingSeconds > 0;
+  const illustration =
+    prescribedExercise.position === "תוך כדי הליכה"
+      ? exerciseTemplate.walkingImage ?? exerciseTemplate.exImage
+      : exerciseTemplate.exImage;
 
   return (
     <main
@@ -442,7 +336,8 @@ export function WorkoutPage() {
       <Metronome
         bpm={currentBpm}
         isRunning={isCountdownRunning}
-        onBpmChange={handleMetronomeBpmChange}
+        onBpmChange={remainingSeconds > 0 ? setCurrentBpm : () => undefined}
+        hasTurnCue={prescribedExercise.exerciseName === walkingDirectionExercise}
       />
 
       <div className="mt-12 flex justify-center">
@@ -457,7 +352,7 @@ export function WorkoutPage() {
               return nextState;
             })
           }
-          disabled={remainingSeconds === 0}
+          disabled={activePerformedRepId === null || remainingSeconds === 0}
           className={`rounded-lg px-10 py-4 text-3xl font-bold text-white transition disabled:cursor-not-allowed disabled:opacity-60 ${
             isPaused
               ? "bg-green-500 hover:bg-green-600"
@@ -468,12 +363,41 @@ export function WorkoutPage() {
         </button>
       </div>
 
-      <img
-        src={exerciseTemplate.exImage}
-        alt={`איור עבור ${prescribedExercise.exerciseName}`}
-        className="mx-auto mt-12 w-full max-w-md object-contain"
-      />
+      {(startError || completionError) && (
+        <div role="alert" className="mt-6 text-center text-red-700">
+          <p>{startError ? "לא ניתן להתחיל את התרגול." : "שמירת התרגול נכשלה."}</p>
+          <button
+            type="button"
+            className="mt-2 rounded-md border border-current px-3 py-2"
+            onClick={() => {
+              if (startError) {
+                setStartError(false);
+              } else {
+                setCompletionError(false);
+              }
+            }}
+          >
+            ניסיון חוזר
+          </button>
+        </div>
+      )}
 
+      {exerciseTemplate.displayCircle ? (
+        remainingSeconds > 0 && (
+          <WorkoutTarget
+            key={`${location.key}:${prescribedExercise.id}`}
+            bpm={currentBpm}
+            isMoving={exerciseTemplate.exName === "VORx2"}
+            isRunning={isCountdownRunning}
+          />
+        )
+      ) : (
+        <img
+          src={illustration}
+          alt={`איור עבור ${prescribedExercise.exerciseName}`}
+          className="mx-auto mt-12 w-full max-w-md object-contain"
+        />
+      )}
     </main>
   );
 }

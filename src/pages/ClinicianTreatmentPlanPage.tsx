@@ -6,6 +6,7 @@ import {
   type TreatmentPlanExerciseDraft,
 } from "~/components/TreatmentPlanExerciseCard";
 import { apiFetch } from "~/lib/api";
+import { normalizeWorkoutTempo } from "~/lib/workout-tempo";
 import {
   allBackgrounds,
   allExPositions,
@@ -28,7 +29,7 @@ const defaultExerciseDraft = (
   exerciseName,
   numberOfSeconds: "",
   numberOfRepetions: "",
-  metronomeBpm: 60,
+  metronomeBpm: normalizeWorkoutTempo(exerciseName, 60),
   position: allExPositions[0],
   background: allBackgrounds[0],
   recomendedVAS: 0,
@@ -181,7 +182,7 @@ export function ClinicianTreatmentPlanPage() {
               exerciseName: exercise.exerciseName,
               numberOfSeconds: exercise.numberOfSeconds,
               numberOfRepetions: exercise.numberOfRepetions,
-              metronomeBpm: exercise.metronomeBpm,
+              metronomeBpm: normalizeWorkoutTempo(exercise.exerciseName, exercise.metronomeBpm),
               position: exercise.position,
               background: exercise.background,
               recomendedVAS: exercise.recomendedVAS,

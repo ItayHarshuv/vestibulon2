@@ -47,6 +47,7 @@ interface ExerciseTemplate {
   exName: string;
   exTextDescriptionTemplate: string;
   exImage: string;
+  walkingImage?: string;
   displayCircle: boolean;
 }
 
@@ -89,28 +90,30 @@ const exerciseTemplates: ExerciseTemplate[] = [
   {
     exName: "הביטואציה - אופקי",
     exTextDescriptionTemplate:
-      '{{move1}} את ראשך ימינה ושמאלה (תנועת "לא") בקצב שגורם לתחושת סחרחורת בעוצמה מתוך 10.<br>מטרת התרגול היא לעודד את המוח להתגבר על תחושת הסחרחורת בפעילויות היומיומיות, בעזרת חשיפה הדרגתית לתחושת סחרחורת בתנועות ראש.',
+      '{{move1}} את ראשך ימינה ושמאלה (תנועת "לא") בקצב שגורם לתחושת סחרחורת בעוצמה {{recommendedVAS}} מתוך 10.<br>מטרת התרגול היא לעודד את המוח להתגבר על תחושת הסחרחורת בפעילויות היומיומיות, בעזרת חשיפה הדרגתית לתחושת סחרחורת בתנועות ראש.',
     exImage: "/assets/exercises/habituation-horizontal.png",
+    walkingImage: "/assets/exercises/illustration 12.jpg",
     displayCircle: false,
   },
   {
     exName: "הביטואציה - אנכי",
     exTextDescriptionTemplate:
-      '{{move1}} את ראשך מעלה ומטה (תנועת "כן") בקצב שגורם לתחושת סחרחורת בעוצמה מתוך 10.<br>מטרת התרגול היא לעודד את המוח להתגבר על תחושת הסחרחורת בפעילויות היומיומיות, בעזרת חשיפה הדרגתית לתחושת סחרחורת בתנועות ראש.',
+      '{{move1}} את ראשך מעלה ומטה (תנועת "כן") בקצב שגורם לתחושת סחרחורת בעוצמה {{recommendedVAS}} מתוך 10.<br>מטרת התרגול היא לעודד את המוח להתגבר על תחושת הסחרחורת בפעילויות היומיומיות, בעזרת חשיפה הדרגתית לתחושת סחרחורת בתנועות ראש.',
     exImage: "/assets/exercises/habituation-vertical.png",
+    walkingImage: "/assets/exercises/illustration 11.png",
     displayCircle: false,
   },
   {
     exName: "הביטואציה עם כיפוף גו",
     exTextDescriptionTemplate:
-      "{{bend}} מטה ו{{strait}} חזרה בקצב שגורם לתחושת סחרחורת בעוצמה מתוך 10. <br>מטרת התרגול היא לעודד את המוח להתגבר על תחושת הסחרחורת בפעילויות היומיומיות, בעזרת חשיפה הדרגתית לתחושת סחרחורת בתנועות ראש.",
+      "{{bend}} מטה ו{{strait}} חזרה בקצב שגורם לתחושת סחרחורת בעוצמה {{recommendedVAS}} מתוך 10. <br>מטרת התרגול היא לעודד את המוח להתגבר על תחושת הסחרחורת בפעילויות היומיומיות, בעזרת חשיפה הדרגתית לתחושת סחרחורת בתנועות ראש.",
     exImage: "/assets/exercises/habituation-bending.png",
     displayCircle: false,
   },
   {
     exName: "הביטואציה סיבובי",
     exTextDescriptionTemplate:
-      "{{turn}} את ראשך בצורה מעגלית ימינה או שמאלה בקצב שגורם לתחושת סחרחורת בעוצמה מתוך 10. <br>ניתן להחליף בין כיווני התנועה בין החזרות. <br>מטרת התרגול היא לעודד את המוח להתגבר על תחושת הסחרחורת בפעילויות היומיומיות, בעזרת חשיפה הדרגתית לתחושת סחרחורת בתנועות ראש.",
+      "{{turn}} את ראשך בצורה מעגלית ימינה או שמאלה בקצב שגורם לתחושת סחרחורת בעוצמה {{recommendedVAS}} מתוך 10. <br>ניתן להחליף בין כיווני התנועה בין החזרות. <br>מטרת התרגול היא לעודד את המוח להתגבר על תחושת הסחרחורת בפעילויות היומיומיות, בעזרת חשיפה הדרגתית לתחושת סחרחורת בתנועות ראש.",
     exImage: "/assets/exercises/habituation-circular.png",
     displayCircle: false,
   },
@@ -143,8 +146,13 @@ export function getExerciseTemplateByName(exerciseName: string) {
   );
 }
 
-export function applyGenderToText(template: string, gender: Gender): string {
+export function applyGenderToText(
+  template: string,
+  gender: Gender,
+  recommendedVAS?: number,
+): string {
   return template.replace(/\{\{(\w+)\}\}/g, (_, token: string) => {
+    if (token === "recommendedVAS") return recommendedVAS?.toString() ?? "";
     if (!(token in genderTokens)) {
       return "";
     }

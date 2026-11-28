@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Metronome } from "~/components/Metronome";
+import { walkingDirectionExercise } from "~/lib/workout-tempo";
 import {
   allBackgrounds,
   allExPositions,
@@ -98,6 +99,7 @@ export function TreatmentPlanExerciseCard({
         <div className="pt-6">
           <Metronome
             bpm={exercise.metronomeBpm}
+            hasTurnCue={exercise.exerciseName === walkingDirectionExercise}
             isRunning={metronomeRunning}
             onBpmChange={(nextBpm) => {
               setMetronomeRunning(true);

@@ -1,9 +1,10 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { WorkoutStopwatch } from "~/components/WorkoutStopwatch";
 import { apiFetch } from "~/lib/api";
 import {
   getZodErrorMessage,
+  updatePerformedRepResponseSchema,
   workoutFinishRouteParamsSchema,
   workoutLocationStateSchema,
 } from "~/lib/validation";
@@ -88,6 +89,14 @@ export function WorkoutFinishPage() {
   );
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [symptomWarningThreshold, setSymptomWarningThreshold] = useState<number | null>(null);
+  const warningDialogRef = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    if (symptomWarningThreshold !== null && !warningDialogRef.current?.open) {
+      warningDialogRef.current?.showModal();
+    }
+  }, [symptomWarningThreshold]);
 
   const locationStateResult = workoutLocationStateSchema.safeParse(
     location.state,
@@ -121,9 +130,20 @@ export function WorkoutFinishPage() {
       dizziness !== null &&
       nausea !== null &&
       generalDifficulty !== null &&
-      !isSubmitting,
-    [dizziness, generalDifficulty, isSubmitting, nausea],
+      !isSubmitting &&
+      symptomWarningThreshold === null,
+    [dizziness, generalDifficulty, isSubmitting, nausea, symptomWarningThreshold],
   );
+
+  function goToRest() {
+    if (parsedPrescribedExerciseId === null || parsedPerformedRepId === null) return;
+    const path = `/workout-rest/${parsedPrescribedExerciseId}/${parsedPerformedRepId}`;
+    const nextUrl =
+      requestedPracticeTimeKey === null
+        ? path
+        : `${path}?practiceTimeKey=${encodeURIComponent(requestedPracticeTimeKey)}`;
+    return navigate(nextUrl, { state: { workoutEndTimestampMs } });
+  }
 
   async function handleContinue() {
     if (!canContinue) return;
@@ -157,15 +177,12 @@ export function WorkoutFinishPage() {
         throw new Error("Failed to update performed rep record");
       }
 
-      const nextUrl =
-        requestedPracticeTimeKey === null
-          ? `/workout-rest/${parsedPrescribedExerciseId}/${parsedPerformedRepId}`
-          : `/workout-rest/${parsedPrescribedExerciseId}/${parsedPerformedRepId}?practiceTimeKey=${encodeURIComponent(requestedPracticeTimeKey)}`;
-      await navigate(nextUrl, {
-        state: {
-          workoutEndTimestampMs,
-        },
-      });
+      const result = updatePerformedRepResponseSchema.parse(await response.json());
+      if (result.symptomWarningThreshold != null) {
+        setSymptomWarningThreshold(result.symptomWarningThreshold);
+      } else {
+        await goToRest();
+      }
     } catch (submitError) {
       console.error("Error updating finish questionnaire:", submitError);
       setError("שמירת התשובות נכשלה. נא לנסות שוב.");
@@ -232,6 +249,26 @@ export function WorkoutFinishPage() {
           המשך
         </button>
       </div>
+      {symptomWarningThreshold !== null && (
+        <dialog
+          ref={warningDialogRef}
+          role="alertdialog"
+          aria-labelledby="symptom-warning-title"
+          aria-describedby="symptom-warning-message"
+          onClose={() => void goToRest()}
+          className="m-auto w-[calc(100%-2rem)] max-w-md rounded-xl bg-white p-6 text-right shadow-xl backdrop:bg-black/50"
+        >
+          <h2 id="symptom-warning-title" className="text-2xl font-bold">שימו לב</h2>
+          <p id="symptom-warning-message" className="mt-3 text-lg">
+            עוצמת הסימפטומים או קושי בתרגול חרגו מהרצוי ({symptomWarningThreshold} מתוך 10), ניתן להפחית את מהירות המטרונום בחזרה הבאה.
+          </p>
+          <form method="dialog" className="mt-5">
+            <button type="submit" className="rounded-lg bg-blue-600 px-5 py-2 font-bold text-white">
+              אישור
+            </button>
+          </form>
+        </dialog>
+      )}
     </main>
   );
 }

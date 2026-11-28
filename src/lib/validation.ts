@@ -4,6 +4,7 @@ import {
   allExPositions,
   exerciseTemplateNames,
 } from "../data/content.js";
+import { walkingDirectionExercise, walkingTempoLevels } from "./workout-tempo.js";
 
 function coerceObject(input: unknown) {
   if (!input || typeof input !== "object" || Array.isArray(input)) {
@@ -338,6 +339,18 @@ export const saveTreatmentPlanBodySchema = z.preprocess(
       })
       .min(1, "At least one exercise is required")
       .superRefine((exercises, context) => {
+        exercises.forEach(({ exerciseName, metronomeBpm }, index) => {
+          if (
+            exerciseName === walkingDirectionExercise &&
+            !walkingTempoLevels.some((level) => level === metronomeBpm)
+          ) {
+            context.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: [index, "metronomeBpm"],
+              message: "Walking direction changes require 55, 70, or 90 BPM",
+            });
+          }
+        });
         const names = exercises.map((exercise) => exercise.exerciseName);
         if (new Set(names).size !== names.length) {
           context.addIssue({
@@ -501,6 +514,7 @@ const updatePerformedRepBodyBaseSchema = z
     )
       .min(0, "numberOfSeconds must be a non-negative integer")
       .optional(),
+    countdownEndedAt: z.string().datetime().optional(),
     bpmEndOfRep: integerField("bpmEndOfRep must be an integer").optional(),
     flagPaused: z
       .boolean({
@@ -520,6 +534,7 @@ const updatePerformedRepBodyBaseSchema = z
   .superRefine((value, context) => {
     if (
       value.numberOfSeconds === undefined &&
+      value.countdownEndedAt === undefined &&
       value.bpmEndOfRep === undefined &&
       value.flagPaused === undefined &&
       value.finalizeRest === undefined &&
@@ -546,18 +561,20 @@ export const updatePerformedRepBodySchema = z.preprocess(
 
 export const createPerformedRepResponseSchema = z.object({
   id: z.number().int(),
+  repIndex: z.number().int().positive().nullish(),
   startTime: z.string(),
 });
 
 export const updatePerformedRepResponseSchema = z.object({
   id: z.number().int(),
-  endTime: z.date().or(z.string()).optional(),
-  bpmEndOfRep: z.number().int().optional(),
-  flagPaused: z.boolean().optional(),
+  endTime: z.date().or(z.string()).nullish(),
+  bpmEndOfRep: z.number().int().nullish(),
+  flagPaused: z.boolean().nullish(),
   restTime: z.number().int().nonnegative().nullable().optional(),
-  dizziness: z.number().int().min(0).max(10).optional(),
-  nausea: z.number().int().min(0).max(10).optional(),
-  generalDifficulty: z.number().int().min(0).max(10).optional(),
+  dizziness: z.number().int().min(0).max(10).nullish(),
+  nausea: z.number().int().min(0).max(10).nullish(),
+  generalDifficulty: z.number().int().min(0).max(10).nullish(),
+  symptomWarningThreshold: z.number().int().min(0).max(10).nullish(),
   pointsAwarded: z.number().int().nonnegative().optional(),
   totalPoints: z.number().int().nonnegative().nullable().optional(),
 });
