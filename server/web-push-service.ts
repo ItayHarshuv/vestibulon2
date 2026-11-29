@@ -1,6 +1,7 @@
-import { and, asc, eq, inArray, isNull, ne, or } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import webPush from "web-push";
 import { db } from "./db/index.js";
+import { getReminderWindow } from "./reminder-timing.js";
 import {
   pushSubscriptions,
   sessionTimes,
@@ -202,23 +203,22 @@ export function sendPracticeReviewPushNotification(
   );
 }
 
-function getLocalDateAndTime(date: Date, timeZone: string) {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(date);
-  const value = (type: Intl.DateTimeFormatPartTypes) =>
-    parts.find((part) => part.type === type)?.value ?? "";
+function readReminderClaims(key: string | null) {
+  const claims = new Map<string, number>();
+  if (!key) return claims;
 
-  return {
-    date: `${value("year")}-${value("month")}-${value("day")}`,
-    time: `${value("hour")}:${value("minute")}`,
-  };
+  // Before quarter-hour checks, the key stored one date and session index.
+  if (!key.startsWith("v2:")) {
+    const [date, sessionIndex] = key.split(":");
+    if (date && sessionIndex) claims.set(date, 1 << (Number(sessionIndex) - 1));
+    return claims;
+  }
+
+  for (const entry of key.slice(3).split(",")) {
+    const [date, mask] = entry.split(":");
+    if (date && mask) claims.set(date, Number(mask));
+  }
+  return claims;
 }
 
 function isSessionActiveForDate(
@@ -253,16 +253,36 @@ export async function sendDuePracticeReminders(now = new Date()) {
     })
     .from(pushSubscriptions)
     .innerJoin(users, eq(users.workosUserId, pushSubscriptions.userId))
-    .innerJoin(
-      sessionTimes,
-      eq(sessionTimes.userId, pushSubscriptions.userId),
-    );
+    .innerJoin(sessionTimes, eq(sessionTimes.userId, pushSubscriptions.userId));
 
   if (rows.length === 0) {
     return 0;
   }
 
-  const userIds = [...new Set(rows.map((row) => row.userId))];
+  const windows = new Map<string, ReturnType<typeof getReminderWindow>>();
+  const dueBySubscription = new Map<
+    number,
+    Array<{
+      row: (typeof rows)[number];
+      localDate: string;
+    }>
+  >();
+  const userIds = new Set<string>();
+  for (const row of rows) {
+    let window = windows.get(row.timeZone);
+    if (!window) {
+      window = getReminderWindow(now, row.timeZone);
+      windows.set(row.timeZone, window);
+    }
+    const localDate = window.get(row.localTime.slice(0, 5));
+    if (!localDate) continue;
+
+    const due = dueBySubscription.get(row.id) ?? [];
+    due.push({ row, localDate });
+    dueBySubscription.set(row.id, due);
+    userIds.add(row.userId);
+  }
+  if (userIds.size === 0) return 0;
   const planRows = await db
     .select({
       id: treatmentPlans.id,
@@ -273,7 +293,7 @@ export async function sendDuePracticeReminders(now = new Date()) {
       createdAt: treatmentPlans.createdAt,
     })
     .from(treatmentPlans)
-    .where(inArray(treatmentPlans.patientUserId, userIds))
+    .where(inArray(treatmentPlans.patientUserId, [...userIds]))
     .orderBy(
       asc(treatmentPlans.patientUserId),
       asc(treatmentPlans.effectiveDate),
@@ -289,47 +309,68 @@ export async function sendDuePracticeReminders(now = new Date()) {
   }
 
   let sent = 0;
-  for (const row of rows) {
-    const local = getLocalDateAndTime(now, row.timeZone);
-    if (
-      row.localTime.slice(0, 5) !== local.time ||
-      !isSessionActiveForDate(
-        plansByUser.get(row.userId) ?? [],
-        local.date,
-        row.sessionIndex,
-      )
-    ) {
-      continue;
-    }
+  const deliveryErrors: unknown[] = [];
+  for (const due of dueBySubscription.values()) {
+    const subscription = due[0]?.row;
+    if (!subscription) continue;
 
-    const notificationKey = `${local.date}:${row.sessionIndex}`;
+    const previousKey = subscription.lastNotificationKey;
+    const claims = readReminderClaims(previousKey);
+    const unclaimed = due.filter(({ row, localDate }) => {
+      const sessionBit = 1 << (row.sessionIndex - 1);
+      const mask = claims.get(localDate) ?? 0;
+      return (
+        !(mask & sessionBit) &&
+        isSessionActiveForDate(
+          plansByUser.get(row.userId) ?? [],
+          localDate,
+          row.sessionIndex,
+        )
+      );
+    });
+    if (unclaimed.length === 0) continue;
+
+    for (const { row, localDate } of unclaimed) {
+      const sessionBit = 1 << (row.sessionIndex - 1);
+      claims.set(localDate, (claims.get(localDate) ?? 0) | sessionBit);
+    }
+    // A midnight window can contain reminders from both local dates.
+    const recentClaims = [...claims]
+      .sort(([left], [right]) => left.localeCompare(right))
+      .slice(-2);
+    const notificationKey =
+      "v2:" + recentClaims.map(([date, mask]) => date + ":" + mask).join(",");
     const claimed = await db
       .update(pushSubscriptions)
       .set({ lastNotificationKey: notificationKey, updatedAt: new Date() })
       .where(
         and(
-          eq(pushSubscriptions.id, row.id),
-          or(
-            isNull(pushSubscriptions.lastNotificationKey),
-            ne(pushSubscriptions.lastNotificationKey, notificationKey),
-          ),
+          eq(pushSubscriptions.id, subscription.id),
+          previousKey === null
+            ? isNull(pushSubscriptions.lastNotificationKey)
+            : eq(pushSubscriptions.lastNotificationKey, previousKey),
         ),
       )
       .returning();
-    if (claimed.length === 0) {
-      continue;
-    }
+    if (claimed.length === 0) continue;
 
-    const didSend = await sendNotification(row, {
-      title: "הגיע הזמן לתרגל!",
-      body: `יש להשלים את התרגול של השעה ${row.localTime.slice(0, 5)}`,
-      tag: notificationKey,
-      url: "/select-exercise",
-    });
-    if (didSend) {
-      sent += 1;
+    for (const { row, localDate } of unclaimed) {
+      try {
+        const didSend = await sendNotification(row, {
+          title: "הגיע הזמן לתרגל!",
+          body: `יש להשלים את התרגול של השעה ${row.localTime.slice(0, 5)}`,
+          tag: `${localDate}:${row.sessionIndex}`,
+          url: "/select-exercise",
+        });
+        if (didSend) sent += 1;
+      } catch (error) {
+        deliveryErrors.push(error);
+      }
     }
   }
 
+  if (deliveryErrors.length > 0) {
+    throw new AggregateError(deliveryErrors, "Practice reminder delivery failed");
+  }
   return sent;
 }

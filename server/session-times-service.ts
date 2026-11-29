@@ -91,32 +91,45 @@ export async function updateSessionTimesForUser(
   }
 
   const normalizedTimes = localTimes.map(normalizeLocalTime);
-  await db.transaction(async (tx) => {
-    await tx
-      .update(users)
-      .set({ timeZone })
-      .where(eq(users.workosUserId, userId));
-    await tx
-      .delete(sessionTimes)
-      .where(
-        and(
-          eq(sessionTimes.userId, userId),
-          or(
-            lte(sessionTimes.sessionIndex, expectedCount),
-            inArray(sessionTimes.localTime, normalizedTimes),
-          ),
+  const updateTimeZone = db
+    .update(users)
+    .set({ timeZone })
+    .where(eq(users.workosUserId, userId));
+  const deleteOldTimes = db
+    .delete(sessionTimes)
+    .where(
+      and(
+        eq(sessionTimes.userId, userId),
+        or(
+          lte(sessionTimes.sessionIndex, expectedCount),
+          inArray(sessionTimes.localTime, normalizedTimes),
         ),
-      );
-    if (normalizedTimes.length > 0) {
-      await tx.insert(sessionTimes).values(
-        normalizedTimes.map((localTime, index) => ({
-          userId,
-          sessionIndex: index + 1,
-          localTime,
-        })),
-      );
-    }
-  });
+      ),
+    );
+  const insertNewTimes =
+    normalizedTimes.length > 0
+      ? db.insert(sessionTimes).values(
+          normalizedTimes.map((localTime, index) => ({
+            userId,
+            sessionIndex: index + 1,
+            localTime,
+          })),
+        )
+      : null;
+
+  if ("batch" in db) {
+    await db.batch(
+      insertNewTimes
+        ? [updateTimeZone, deleteOldTimes, insertNewTimes]
+        : [updateTimeZone, deleteOldTimes],
+    );
+  } else {
+    await db.transaction(async (tx) => {
+      await tx.execute(updateTimeZone.getSQL());
+      await tx.execute(deleteOldTimes.getSQL());
+      if (insertNewTimes) await tx.execute(insertNewTimes.getSQL());
+    });
+  }
 
   return getSessionTimesForUser(userId, timeZone);
 }

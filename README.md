@@ -57,10 +57,10 @@ Generate VAPID keys once, then configure `VAPID_PUBLIC_KEY`,
 `.env.example`. Apply the latest database migration before enabling
 notifications.
 
-The Vercel cron in `vercel.json` checks for due reminders every minute. This
-frequency requires a Vercel plan that supports per-minute cron jobs. If the
-deployment uses a different scheduler, call `GET /api/cron/push-reminders`
-every minute with `Authorization: Bearer <CRON_SECRET>`.
+The Vercel cron in `vercel.json` checks for due reminders on each quarter hour.
+This requires a Vercel plan that supports 15-minute cron jobs. If the deployment
+uses a different scheduler, call `GET /api/cron/push-reminders` on the same
+quarter-hour boundaries with `Authorization: Bearer <CRON_SECRET>`.
 
 ## Local development (without Docker)
 
@@ -79,9 +79,11 @@ build/start commands, health checks, restart policy, and disabled sleeping.
 Set the database, WorkOS, session, and VAPID variables from `.env.example` in
 Railway. Use the hosted database URL, never a localhost URL. Keep VAPID and
 session secrets stable across deploys. `ENABLE_PUSH_SCHEDULER=true` enables the
-internal reminder scheduler, which polls every 15 seconds with overlap
-protection and database deduplication. Run one replica. Reminders currently
-match the scheduled minute; downtime covering that minute can miss a reminder.
+internal reminder scheduler, which checks at :00, :15, :30, and :45 with overlap
+protection and database deduplication. New practice times use those same minutes
+in the patient's time zone. Existing off-quarter practice times are preserved
+and their reminders go out at the next quarter hour. Downtime covering a
+scheduled check can miss reminders.
 
 Deploy local changes with `npx @railway/cli up` after linking the Railway project.
 The Railway upload excludes local environment files, native app folders, Git,

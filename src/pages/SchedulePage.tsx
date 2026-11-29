@@ -3,6 +3,7 @@ import { useAuth } from "~/auth/AuthProvider";
 import { apiFetch } from "~/lib/api";
 import {
   getZodErrorMessage,
+  quarterHourTimeSchema,
   sessionTimesResponseSchema,
 } from "~/lib/validation";
 import {
@@ -10,6 +11,12 @@ import {
   sendTestWebPush,
   type WebPushResult,
 } from "~/lib/webPush";
+
+const quarterHourTimes = Array.from({ length: 96 }, (_, index) => {
+  const hour = String(Math.floor(index / 4)).padStart(2, "0");
+  const minute = String((index % 4) * 15).padStart(2, "0");
+  return `${hour}:${minute}`;
+});
 
 export function SchedulePage() {
   const { isLoading, user } = useAuth();
@@ -90,7 +97,9 @@ export function SchedulePage() {
   const canSave = useMemo(
     () =>
       sessionTimes.length > 0 &&
-      sessionTimes.every((sessionTime) => sessionTime.length > 0) &&
+      sessionTimes.every(
+        (sessionTime) => quarterHourTimeSchema.safeParse(sessionTime).success,
+      ) &&
       hasChanges &&
       !hasNonIncreasingTimes &&
       !isSaving,
@@ -184,7 +193,7 @@ export function SchedulePage() {
       </h1>
 
       <p className="mt-4 text-center text-lg text-gray-700">
-        כאן ניתן לעדכן את שעות התרגול הקבועות לכל יום.
+        אפשר לבחור שעות תרגול במרווחים של רבע שעה.
       </p>
 
       <section className="mt-8 rounded-xl border border-sky-100 bg-sky-50 p-5">
@@ -255,13 +264,9 @@ export function SchedulePage() {
                   זמן תרגול {index + 1}
                 </p>
 
-                <input
-                  type="time"
+                <select
                   aria-label={`זמן תרגול ${index + 1}`}
                   value={sessionTime}
-                  onClick={(event) => {
-                    event.currentTarget.showPicker?.();
-                  }}
                   onChange={(event) => {
                     const nextSessionTimes = [...sessionTimes];
                     nextSessionTimes[index] = event.target.value;
@@ -270,10 +275,29 @@ export function SchedulePage() {
                   }}
                   className="mt-3 w-full cursor-pointer rounded-lg border border-gray-300 px-4 py-3 text-left text-xl text-gray-900"
                   dir="ltr"
-                />
+                >
+                  {!quarterHourTimeSchema.safeParse(sessionTime).success && (
+                    <option value={sessionTime} disabled>
+                      {sessionTime} (שעה קיימת)
+                    </option>
+                  )}
+                  {quarterHourTimes.map((time) => (
+                    <option key={time} value={time}>
+                      {time}
+                    </option>
+                  ))}
+                </select>
               </div>
             ))}
           </div>
+
+          {sessionTimes.some(
+            (time) => !quarterHourTimeSchema.safeParse(time).success,
+          ) && (
+            <p className="mt-4 text-center text-sm text-gray-700">
+              כדי לשמור שינויים, יש לעדכן את השעות הקיימות למרווחים של רבע שעה.
+            </p>
+          )}
 
           {hasNonIncreasingTimes && (
             <p className="mt-4 rounded-md bg-red-50 p-3 text-center text-sm text-red-700">

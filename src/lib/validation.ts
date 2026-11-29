@@ -464,12 +464,18 @@ const sessionTimeSchema = z.string().regex(/^([01]\d|2[0-3]):([0-5]\d)$/, {
   message: "sessionTimes must contain valid HH:MM values",
 });
 
+export const quarterHourTimeSchema = z
+  .string()
+  .regex(/^([01]\d|2[0-3]):(00|15|30|45)$/, {
+    message: "Session times must be on the hour or at :15, :30, or :45",
+  });
+
 export const updateTodayRepsScheduleBodySchema = z.preprocess(
   coerceObject,
   z.object({
     timeZone: requiredTrimmedString("timeZone is required"),
     sessionTimes: z
-      .array(sessionTimeSchema, {
+      .array(quarterHourTimeSchema, {
         required_error: "sessionTimes is required",
         invalid_type_error: "sessionTimes must be an array",
       })
