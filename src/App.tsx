@@ -21,15 +21,20 @@ import { WorkoutRestPage } from "./pages/WorkoutRestPage";
 import { ExerciseStatisticsPage } from "./pages/ExerciseStatisticsPage";
 import { MessagesPage } from "./pages/MessagesPage";
 
+function AuthLoading() {
+  const { isReconnecting } = useAuth();
+  return (
+    <main className="flex min-h-screen items-center justify-center bg-white text-lg text-gray-700">
+      <p role="status">{isReconnecting ? "מתחבר מחדש..." : "טוען..."}</p>
+    </main>
+  );
+}
+
 function AuthGate({ children }: { children: ReactNode }) {
   const { isLoading, user } = useAuth();
 
   if (isLoading) {
-    return (
-      <main className="flex min-h-screen items-center justify-center bg-white text-lg text-gray-700">
-        טוען...
-      </main>
-    );
+    return <AuthLoading />;
   }
 
   if (!user) {
@@ -43,11 +48,7 @@ function GuestOnly({ children }: { children: ReactNode }) {
   const { isLoading, user } = useAuth();
 
   if (isLoading) {
-    return (
-      <main className="flex min-h-screen items-center justify-center bg-white text-lg text-gray-700">
-        טוען...
-      </main>
-    );
+    return <AuthLoading />;
   }
 
   if (user) {
@@ -61,11 +62,7 @@ function ClinicianOnly({ children }: { children: ReactNode }) {
   const { isLoading, user } = useAuth();
 
   if (isLoading) {
-    return (
-      <main className="flex min-h-screen items-center justify-center bg-white text-lg text-gray-700">
-        טוען...
-      </main>
-    );
+    return <AuthLoading />;
   }
 
   if (!user) {
