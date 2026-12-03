@@ -1,3 +1,4 @@
+import patientSetupHandler from "./routes/auth/patient-setup";
 import express from "express";
 import path from "node:path";
 import { callVercelApiHandler } from "./devAdapter";
@@ -33,6 +34,7 @@ const apiRoutes = {
   "/auth/sign-out": signOutHandler,
   "/auth/sign-up": signUpHandler,
   "/auth/password-reset": passwordResetHandler,
+  "/auth/patient-setup": patientSetupHandler,
   "/me": meHandler,
   "/performed-reps": performedRepsHandler,
   "/prescribed-exercises": prescribedExercisesHandler,

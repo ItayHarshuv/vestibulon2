@@ -30,7 +30,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   try {
     const profile = await getUserProfileByIdentifier(bodyResult.data.identifier);
-    if (profile) {
+    if (profile && !profile.clinicManaged) {
       await getWorkOS().userManagement.createPasswordReset({
         email: profile.email,
       });
@@ -41,6 +41,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   res.status(200).json({
     ok: true,
-    message: "אם קיים חשבון תואם, נשלח אימייל לאיפוס הסיסמה.",
+    message: "אם החשבון מקושר לאימייל אישי, יישלח קישור לאיפוס. לחשבון שנפתח ללא אימייל אישי יש לפנות למרפאה.",
   });
 }

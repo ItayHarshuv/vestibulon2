@@ -1,3 +1,4 @@
+import patientSetupHandler from "../server/routes/auth/patient-setup.js";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import passwordResetHandler from "../server/routes/auth/password-reset.js";
 import sessionHandler from "../server/routes/auth/session.js";
@@ -9,6 +10,7 @@ type ApiHandler = (req: VercelRequest, res: VercelResponse) => unknown;
 
 const handlers: Record<string, ApiHandler> = {
   "password-reset": passwordResetHandler,
+  "patient-setup": patientSetupHandler,
   session: sessionHandler,
   "sign-in": signInHandler,
   "sign-out": signOutHandler,

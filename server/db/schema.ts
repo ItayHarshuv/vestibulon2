@@ -14,6 +14,9 @@ export const users = createTable(
     workosUserId: d.varchar("workos_user_id", { length: 256 }).notNull().unique(),
     username: d.varchar("username", { length: 256 }).notNull().unique(),
     email: d.varchar("email", { length: 256 }).notNull().unique(),
+    clinicManaged: d.boolean("clinic_managed").notNull().default(false),
+    setupCodeHash: d.text("setup_code_hash"),
+    setupCodeExpiresAt: d.timestamp("setup_code_expires_at", { withTimezone: true }),
     role: d.varchar("role", { length: 32 }).notNull().default("patient"),
     clinicianUserId: d
       .varchar("clinician_user_id", { length: 256 })

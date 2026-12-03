@@ -9,6 +9,8 @@ import { users } from "./db/schema.js";
 import type { Gender } from "../src/data/content.js";
 
 const DEFAULT_SESSION_COOKIE_NAME = "vestibulon_session";
+// Let WorkOS enforce the session lifetime. Keep the cookie across restarts.
+const SESSION_COOKIE_MAX_AGE = 400 * 24 * 60 * 60;
 const ACCESS_CONTROL_HEADERS = "Content-Type, Authorization, X-Requested-With";
 const DEFAULT_ALLOWED_CROSS_ORIGINS = ["capacitor://localhost"];
 export const USER_ROLES = ["clinician", "patient"] as const;
@@ -30,18 +32,6 @@ export function getSessionCookieName() {
 
 function getCookiePassword() {
   return getRequiredEnv("WORKOS_COOKIE_PASSWORD");
-}
-
-function parseCookies(cookieHeader: string | undefined) {
-  if (!cookieHeader) return {};
-
-  return Object.fromEntries(
-    cookieHeader.split(";").flatMap((entry) => {
-      const [rawName, ...rawValue] = entry.trim().split("=");
-      if (!rawName || rawValue.length === 0) return [];
-      return [[rawName, decodeURIComponent(rawValue.join("="))]];
-    }),
-  );
 }
 
 function isSecureRequest(req: VercelRequest) {
@@ -100,7 +90,7 @@ export function setSessionCookie(
   res: VercelResponse,
   sessionData: string,
 ) {
-  res.setHeader("Set-Cookie", buildCookie(req, sessionData));
+  res.setHeader("Set-Cookie", buildCookie(req, sessionData, SESSION_COOKIE_MAX_AGE));
 }
 
 export function clearSessionCookie(req: VercelRequest, res: VercelResponse) {
@@ -217,8 +207,18 @@ function getRequestUserAgent(req: VercelRequest) {
 }
 
 function getSessionDataFromRequest(req: VercelRequest) {
-  const cookies = parseCookies(req.headers.cookie);
-  return cookies[getSessionCookieName()];
+  const prefix = `${getSessionCookieName()}=`;
+  const cookie = req.headers.cookie
+    ?.split(";")
+    .map((entry) => entry.trim())
+    .find((entry) => entry.startsWith(prefix));
+  if (!cookie) return;
+
+  try {
+    return decodeURIComponent(cookie.slice(prefix.length));
+  } catch {
+    return undefined;
+  }
 }
 
 export function getAuthenticationOptions(req: VercelRequest) {
@@ -324,6 +324,7 @@ export async function getUserProfileByIdentifier(identifier: string) {
       workosUserId: users.workosUserId,
       username: users.username,
       email: users.email,
+      clinicManaged: users.clinicManaged,
       role: users.role,
       clinicianUserId: users.clinicianUserId,
       gender: users.gender,
@@ -379,41 +380,32 @@ export async function getAuthenticatedUser(
   const sessionData = getSessionDataFromRequest(req);
   if (!sessionData) return null;
 
-  try {
-    const workos = getWorkOS();
-    const session = workos.userManagement.loadSealedSession({
-      sessionData,
-      cookiePassword: getCookiePassword(),
-    });
+  const cookiePassword = getCookiePassword();
+  const session = getWorkOS().userManagement.loadSealedSession({
+    sessionData,
+    cookiePassword,
+  });
 
-    const authenticated = await session.authenticate();
-    if (authenticated.authenticated) {
-      const profile = await getUserProfileByWorkosUserId(authenticated.user.id);
-      return toAuthenticatedUser(profile, authenticated.sessionId);
-    }
+  const authenticated = await session.authenticate();
+  if (authenticated.authenticated) {
+    const profile = await getUserProfileByWorkosUserId(authenticated.user.id);
+    return toAuthenticatedUser(profile, authenticated.sessionId);
+  }
 
-    if (
-      authenticated.reason !==
-      AuthenticateWithSessionCookieFailureReason.INVALID_JWT
-    ) {
-      return null;
-    }
-
-    const refreshed = await session.refresh({
-      cookiePassword: getCookiePassword(),
-    });
-
-    if (!refreshed.authenticated || !refreshed.user) {
-      return null;
-    }
-
-    if (refreshed.sealedSession && res) {
-      setSessionCookie(req, res, refreshed.sealedSession);
-    }
-
-    const profile = await getUserProfileByWorkosUserId(refreshed.user.id);
-    return toAuthenticatedUser(profile, refreshed.sessionId);
-  } catch {
+  if (
+    authenticated.reason !==
+    AuthenticateWithSessionCookieFailureReason.INVALID_JWT
+  ) {
     return null;
   }
+
+  const refreshed = await session.refresh({ cookiePassword });
+  if (!refreshed.authenticated) return null;
+
+  if (refreshed.sealedSession && res) {
+    setSessionCookie(req, res, refreshed.sealedSession);
+  }
+
+  const profile = await getUserProfileByWorkosUserId(refreshed.user.id);
+  return toAuthenticatedUser(profile, refreshed.sessionId);
 }

@@ -3,12 +3,17 @@ import { Link } from "react-router-dom";
 import { apiFetch } from "~/lib/api";
 import {
   clinicianPatientsResponseSchema,
+  clinicManagedPatientSchema,
   getZodErrorMessage,
   signUpFormSchema,
   type ClinicianPatient,
 } from "~/lib/validation";
 
 export function ClinicianNewPatientPage() {
+  const [clinicManaged, setClinicManaged] = useState(false);
+  const [clinicManagedAvailable, setClinicManagedAvailable] = useState(false);
+  const [setup, setSetup] = useState<{ username: string; code: string } | null>(null);
+  const [reissuing, setReissuing] = useState(false);
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -38,6 +43,7 @@ export function ClinicianNewPatientPage() {
         }
 
         setPatients(result.data.patients);
+        setClinicManagedAvailable(result.data.clinicManagedAvailable === true);
       } catch (err: unknown) {
         setPatientsError(
           err instanceof Error ? err.message : "טעינת רשימת המטופלים נכשלה",
@@ -53,7 +59,10 @@ export function ClinicianNewPatientPage() {
   const handleCreatePatient = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    const formResult = signUpFormSchema.safeParse({ username, email, password });
+    setSetup(null);
+    const formResult = clinicManaged
+      ? clinicManagedPatientSchema.safeParse({ username, clinicManaged: true })
+      : signUpFormSchema.safeParse({ username, email, password });
     if (!formResult.success) {
       setError(getZodErrorMessage(formResult.error, "יצירת המטופל/ת נכשלה"));
       setSuccessMessage("");
@@ -65,23 +74,15 @@ export function ClinicianNewPatientPage() {
     setSuccessMessage("");
 
     try {
-      const {
-        email: validEmail,
-        password: validPassword,
-        username: validUsername,
-      } = formResult.data;
       const response = await apiFetch("/api/clinician/patients", {
         method: "POST",
-        body: JSON.stringify({
-          username: validUsername,
-          email: validEmail,
-          password: validPassword,
-        }),
+        body: JSON.stringify(formResult.data),
       });
 
       const responseData = (await response.json()) as {
         error?: string;
         user?: ClinicianPatient;
+        setupCode?: string;
       };
       if (!response.ok) {
         throw new Error(responseData.error ?? "יצירת המטופל/ת נכשלה");
@@ -92,6 +93,9 @@ export function ClinicianNewPatientPage() {
       }
 
       const createdPatient = responseData.user;
+      if (responseData.setupCode) {
+        setSetup({ username: createdPatient.username, code: responseData.setupCode });
+      }
       setPatients((currentPatients) =>
         [...currentPatients, createdPatient].sort((left, right) =>
           left.username.localeCompare(right.username, "he"),
@@ -108,6 +112,28 @@ export function ClinicianNewPatientPage() {
       setLoading(false);
     }
   };
+
+  async function issueSetupCode(patient: ClinicianPatient) {
+    setReissuing(true);
+    setError("");
+    setSetup(null);
+    setSuccessMessage("");
+    try {
+      const response = await apiFetch("/api/clinician/patients", {
+        method: "POST",
+        body: JSON.stringify({ action: "reissue-setup", patientId: patient.id }),
+      });
+      const result = (await response.json()) as { setupCode?: string; error?: string };
+      if (!response.ok || !result.setupCode) {
+        throw new Error(result.error ?? "יצירת הקוד נכשלה");
+      }
+      setSetup({ username: patient.username, code: result.setupCode });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "יצירת הקוד נכשלה");
+    } finally {
+      setReissuing(false);
+    }
+  }
 
   const handleDeletePatient = async () => {
     if (!patientPendingDeletion) {
@@ -171,6 +197,13 @@ export function ClinicianNewPatientPage() {
         </div>
       )}
 
+      {setup && (
+        <div role="status" className="mt-4 w-full max-w-sm rounded-lg bg-blue-50 p-4 text-sm">
+          <p>מסרו את הקוד ל{setup.username} לאחר אימות זהות. הקוד חד-פעמי ותקף ל-15 דקות.</p>
+          <output dir="ltr" className="mt-2 block select-all font-mono">{setup.code}</output>
+        </div>
+      )}
+
       <form onSubmit={handleCreatePatient} className="mt-8 w-full max-w-sm space-y-4">
         <div>
           <label className="block text-sm font-medium text-gray-700">
@@ -186,6 +219,13 @@ export function ClinicianNewPatientPage() {
           />
         </div>
 
+        {clinicManagedAvailable && (
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={clinicManaged} onChange={(e) => setClinicManaged(e.target.checked)} />
+            יצירת חשבון ללא אימייל אישי
+          </label>
+        )}
+        {!clinicManaged && <>
         <div>
           <label className="block text-sm font-medium text-gray-700">
             אימייל
@@ -213,6 +253,8 @@ export function ClinicianNewPatientPage() {
             required
           />
         </div>
+
+        </>}
 
         <button
           type="submit"
@@ -246,6 +288,21 @@ export function ClinicianNewPatientPage() {
                     <p className="font-semibold text-gray-900">{patient.username}</p>
                     <p className="mt-1 text-sm text-gray-600">{patient.email}</p>
                   </div>
+
+                  {patient.clinicManaged && (
+                    <button
+                      type="button"
+                      disabled={reissuing}
+                      onClick={() => {
+                        if (window.confirm("האם אימתת את זהות המטופל/ת? הנפקת קוד חדש מבטלת את הקוד הקודם.")) {
+                          void issueSetupCode(patient);
+                        }
+                      }}
+                      className="text-sm font-medium text-blue-600"
+                    >
+                      הנפקת קוד חדש
+                    </button>
+                  )}
 
                   {showDeleteButton && <button
                     type="button"

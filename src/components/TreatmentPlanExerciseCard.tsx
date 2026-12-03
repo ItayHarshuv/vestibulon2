@@ -18,10 +18,15 @@ export type TreatmentPlanExerciseDraft = {
   recomendedVAS: number;
 };
 
+export type TreatmentPlanExerciseSettings = Omit<
+  TreatmentPlanExerciseDraft,
+  "exerciseName"
+>;
+
 type TreatmentPlanExerciseCardProps = {
   exercise: TreatmentPlanExerciseDraft;
   exerciseIndex: number;
-  onChange: (exercise: TreatmentPlanExerciseDraft) => void;
+  onChange: (settings: Partial<TreatmentPlanExerciseSettings>) => void;
 };
 
 export function TreatmentPlanExerciseCard({
@@ -30,6 +35,7 @@ export function TreatmentPlanExerciseCard({
   onChange,
 }: TreatmentPlanExerciseCardProps) {
   const [metronomeRunning, setMetronomeRunning] = useState(false);
+  const isWalkingDirection = exercise.exerciseName === walkingDirectionExercise;
 
   function getNumberInputValue(value: string) {
     if (value === "") {
@@ -66,10 +72,7 @@ export function TreatmentPlanExerciseCard({
             onInvalid={handleRequiredNumberInvalid}
             onInput={clearValidationMessage}
             onChange={(event) =>
-              onChange({
-                ...exercise,
-                numberOfSeconds: getNumberInputValue(event.target.value),
-              })
+              onChange({ numberOfSeconds: getNumberInputValue(event.target.value) })
             }
             className="mt-2 block w-full rounded-xl border border-gray-300 px-3 py-2 text-right text-xl text-gray-900 shadow-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-200"
           />
@@ -87,10 +90,7 @@ export function TreatmentPlanExerciseCard({
             onInvalid={handleRequiredNumberInvalid}
             onInput={clearValidationMessage}
             onChange={(event) =>
-              onChange({
-                ...exercise,
-                numberOfRepetions: getNumberInputValue(event.target.value),
-              })
+              onChange({ numberOfRepetions: getNumberInputValue(event.target.value) })
             }
             className="mt-2 block w-full rounded-xl border border-gray-300 px-3 py-2 text-right text-xl text-gray-900 shadow-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-200"
           />
@@ -99,14 +99,11 @@ export function TreatmentPlanExerciseCard({
         <div className="pt-6">
           <Metronome
             bpm={exercise.metronomeBpm}
-            hasTurnCue={exercise.exerciseName === walkingDirectionExercise}
+            hasTurnCue={isWalkingDirection}
             isRunning={metronomeRunning}
             onBpmChange={(nextBpm) => {
               setMetronomeRunning(true);
-              onChange({
-                ...exercise,
-                metronomeBpm: nextBpm,
-              });
+              onChange({ metronomeBpm: nextBpm });
             }}
           />
 
@@ -125,13 +122,9 @@ export function TreatmentPlanExerciseCard({
           <span className="text-lg font-semibold text-gray-900">מנח:</span>
           <select
             value={exercise.position}
-            onChange={(event) =>
-              onChange({
-                ...exercise,
-                position: event.target.value as Position,
-              })
-            }
-            className="mt-2 block w-full rounded-xl border border-gray-300 px-3 py-2 text-right text-base text-gray-900 shadow-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-200"
+            disabled={isWalkingDirection}
+            onChange={(event) => onChange({ position: event.target.value as Position })}
+            className="mt-2 block w-full rounded-xl border border-gray-300 px-3 py-2 text-right text-base text-gray-900 shadow-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-200 disabled:bg-gray-100"
           >
             {allExPositions.map((position) => (
               <option key={position} value={position}>
@@ -146,10 +139,7 @@ export function TreatmentPlanExerciseCard({
           <select
             value={exercise.background}
             onChange={(event) =>
-              onChange({
-                ...exercise,
-                background: event.target.value as Background,
-              })
+              onChange({ background: event.target.value as Background })
             }
             className="mt-2 block w-full rounded-xl border border-gray-300 px-3 py-2 text-right text-base text-gray-900 shadow-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-200"
           >
@@ -172,10 +162,7 @@ export function TreatmentPlanExerciseCard({
             step={1}
             value={exercise.recomendedVAS}
             onChange={(event) =>
-              onChange({
-                ...exercise,
-                recomendedVAS: Number(event.target.value),
-              })
+              onChange({ recomendedVAS: Number(event.target.value) })
             }
             className="mt-4 h-2 w-full cursor-pointer accent-blue-500"
           />
