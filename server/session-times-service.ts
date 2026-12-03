@@ -117,19 +117,11 @@ export async function updateSessionTimesForUser(
         )
       : null;
 
-  if ("batch" in db) {
-    await db.batch(
-      insertNewTimes
-        ? [updateTimeZone, deleteOldTimes, insertNewTimes]
-        : [updateTimeZone, deleteOldTimes],
-    );
-  } else {
-    await db.transaction(async (tx) => {
-      await tx.execute(updateTimeZone.getSQL());
-      await tx.execute(deleteOldTimes.getSQL());
-      if (insertNewTimes) await tx.execute(insertNewTimes.getSQL());
-    });
-  }
+  await db.transaction(async (tx) => {
+    await tx.execute(updateTimeZone.getSQL());
+    await tx.execute(deleteOldTimes.getSQL());
+    if (insertNewTimes) await tx.execute(insertNewTimes.getSQL());
+  });
 
   return getSessionTimesForUser(userId, timeZone);
 }
