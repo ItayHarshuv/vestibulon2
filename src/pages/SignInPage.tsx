@@ -5,11 +5,14 @@ import { apiFetch } from "~/lib/api";
 import {
   getZodErrorMessage,
   signInFormSchema,
+  patientSetupSchema,
 } from "~/lib/validation";
 
 export function SignInPage() {
   const { refreshSession } = useAuth();
   const navigate = useNavigate();
+  const [setupMode, setSetupMode] = useState(false);
+  const [code, setCode] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -20,7 +23,9 @@ export function SignInPage() {
   const handleSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    const formResult = signInFormSchema.safeParse({ username, password });
+    const formResult = setupMode
+      ? patientSetupSchema.safeParse({ username, password, code })
+      : signInFormSchema.safeParse({ username, password });
     if (!formResult.success) {
       setError(getZodErrorMessage(formResult.error, "ההתחברות נכשלה"));
       return;
@@ -30,21 +35,23 @@ export function SignInPage() {
     setError("");
 
     try {
-      const { password: validPassword, username: validUsername } =
-        formResult.data;
-      const response = await apiFetch("/api/auth/sign-in", {
-        method: "POST",
-        body: JSON.stringify({
-          username: validUsername,
-          password: validPassword,
-        }),
-      });
+      const response = await apiFetch(
+        setupMode ? "/api/auth/patient-setup" : "/api/auth/sign-in",
+        { method: "POST", body: JSON.stringify(formResult.data) },
+      );
 
       const responseData = (await response.json()) as { error?: string };
       if (!response.ok) {
         throw new Error(responseData.error ?? "ההתחברות נכשלה");
       }
 
+      if (setupMode) {
+        setSetupMode(false);
+        setCode("");
+        setPassword("");
+        setResetMessage("הסיסמה נשמרה. אפשר להתחבר עכשיו.");
+        return;
+      }
       await refreshSession();
       void navigate("/");
     } catch (err: unknown) {
@@ -97,7 +104,7 @@ export function SignInPage() {
       dir="rtl"
       className="flex min-h-screen flex-col items-center bg-white px-6 pt-16"
     >
-      <h1 className="text-2xl font-bold text-gray-900">התחברות</h1>
+      <h1 className="text-2xl font-bold text-gray-900">{setupMode ? "הגדרת סיסמה עם קוד מהמרפאה" : "התחברות"}</h1>
 
       {error && (
         <div className="mt-4 w-full max-w-sm rounded-lg bg-red-50 p-3 text-center text-sm text-red-600">
@@ -126,9 +133,22 @@ export function SignInPage() {
           />
         </div>
 
+        {setupMode && (
+          <label className="block text-sm font-medium text-gray-700">
+            קוד מהמרפאה
+            <input
+              dir="ltr"
+              autoComplete="one-time-code"
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+              className="mt-1 block w-full rounded-lg border border-gray-300 px-4 py-3"
+              required
+            />
+          </label>
+        )}
         <div>
           <label className="block text-sm font-medium text-gray-700">
-            סיסמה
+            {setupMode ? "סיסמה חדשה" : "סיסמה"}
           </label>
           <input
             type="password"
@@ -140,7 +160,7 @@ export function SignInPage() {
           />
         </div>
 
-        <button
+        {!setupMode && <button
           type="button"
           onClick={() => {
             void handlePasswordReset();
@@ -149,16 +169,30 @@ export function SignInPage() {
           className="text-sm font-medium text-blue-600 hover:text-blue-800 disabled:opacity-50"
         >
           {isResettingPassword ? "שולח..." : "שכחתי סיסמה"}
-        </button>
+        </button>}
 
         <button
           type="submit"
           disabled={loading}
           className="w-full rounded-lg bg-blue-600 px-4 py-3 font-semibold text-white transition-colors hover:bg-blue-700 disabled:opacity-50"
         >
-          {loading ? "מתחבר..." : "התחברות"}
+          {setupMode ? "שמירת סיסמה" : loading ? "מתחבר..." : "התחברות"}
         </button>
       </form>
+      <button
+        type="button"
+        disabled={loading || isResettingPassword}
+        className="mt-4 text-sm font-medium text-blue-600"
+        onClick={() => {
+          setSetupMode(!setupMode);
+          setError("");
+          setResetMessage("");
+          setPassword("");
+          setCode("");
+        }}
+      >
+        {setupMode ? "חזרה להתחברות" : "יש לי קוד מהמרפאה"}
+      </button>
 
     </main>
   );

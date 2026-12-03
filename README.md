@@ -91,3 +91,24 @@ and dependencies through `.railwayignore`. Native app builds must set
 `VITE_API_BASE_URL` to the Railway HTTPS URL, then sync/rebuild Capacitor.
 Browser push subscriptions belong to their original website origin, so users
 must enable notifications again when moving to a new hostname.
+
+## Clinic-managed patient accounts
+
+Apply the database migrations before deploying this version. To enable
+**Create without personal email**, set `PATIENT_ACCOUNT_DOMAIN` on the existing
+Railway web service to a dedicated subdomain you control. Publish a single
+null MX record (priority `0`, target `.`) for that subdomain. Keep it reserved
+for account identifiers and retain control of its registration and DNS.
+
+Before enabling the feature in production, use the intended WorkOS settings
+to test that a synthetic account can be created, can set its password and
+sign in, and cannot receive credential emails through any enabled hosted
+WorkOS sign-in or recovery flow. Confirm the same behavior using the actual
+DNS configuration.
+
+Clinicians hand the patient their username and one-time code in person. The
+patient selects **I have a code from the clinic** on the sign-in screen,
+sets their password, and then signs in normally. Codes expire after 15 minutes.
+For recovery, verify the patient's identity, then use **Issue a new code** in
+the patient list. A new code replaces any unused code. If password setup fails
+after the code has been accepted, issue a fresh code.

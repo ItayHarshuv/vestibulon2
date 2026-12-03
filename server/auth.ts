@@ -324,6 +324,7 @@ export async function getUserProfileByIdentifier(identifier: string) {
       workosUserId: users.workosUserId,
       username: users.username,
       email: users.email,
+      clinicManaged: users.clinicManaged,
       role: users.role,
       clinicianUserId: users.clinicianUserId,
       gender: users.gender,

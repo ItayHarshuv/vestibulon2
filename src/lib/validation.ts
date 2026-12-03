@@ -89,6 +89,14 @@ export const signUpFormSchema = z.object({
   password: requiredTrimmedString("יש להזין סיסמה"),
 });
 
+export const clinicManagedPatientSchema = signUpFormSchema.pick({ username: true }).extend({
+  clinicManaged: z.literal(true),
+});
+
+export const patientSetupSchema = signInFormSchema.extend({
+  code: z.string().trim().regex(/^[A-Za-z0-9_-]{24}$/),
+});
+
 export const authUserSchema = z.object({
   id: requiredTrimmedString("Missing id"),
   username: requiredTrimmedString("Missing username"),
@@ -104,6 +112,7 @@ export const authSessionResponseSchema = z.object({
 });
 
 export const clinicianPatientSchema = z.object({
+  clinicManaged: z.boolean().optional(),
   id: requiredTrimmedString("Missing id"),
   username: requiredTrimmedString("Missing username"),
   email: z.string().email("Missing email"),
@@ -111,6 +120,7 @@ export const clinicianPatientSchema = z.object({
 
 export const clinicianPatientsResponseSchema = z.object({
   patients: z.array(clinicianPatientSchema),
+  clinicManagedAvailable: z.boolean().optional(),
 });
 
 export const chatContactSchema = z.object({

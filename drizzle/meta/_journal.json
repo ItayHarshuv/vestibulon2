@@ -162,6 +162,13 @@
       "when": 1792461660000,
       "tag": "0022_patient_follow_ups",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1792461720000,
+      "tag": "0023_clinic_managed_accounts",
+      "breakpoints": true
     }
   ]
 }

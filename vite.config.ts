@@ -1,3 +1,4 @@
+import patientSetupHandler from "./server/routes/auth/patient-setup";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { fileURLToPath } from "node:url";
@@ -45,6 +46,7 @@ export default defineConfig({
           "/auth/sign-out": signOutHandler,
           "/auth/sign-up": signUpHandler,
           "/auth/password-reset": passwordResetHandler,
+          "/auth/patient-setup": patientSetupHandler,
           "/me": meHandler,
           "/performed-reps": performedRepsHandler,
           "/prescribed-exercises": prescribedExercisesHandler,

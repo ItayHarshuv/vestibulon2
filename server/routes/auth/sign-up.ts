@@ -1,3 +1,4 @@
+import { isPatientAccountAddress } from "../../patient-account.js";
 import { eq, or } from "drizzle-orm";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { db } from "../../db/index.js";
@@ -103,6 +104,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   const { email, password, username } = bodyResult.data;
+
+  if (isPatientAccountAddress(email)) {
+    res.status(400).json({ error: "כתובת זו שמורה לחשבונות שנפתחים במרפאה" });
+    return;
+  }
 
   try {
     const existingProfiles = await db
