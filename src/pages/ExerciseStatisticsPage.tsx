@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "~/auth/AuthProvider";
 import { ExerciseStatisticsChart } from "~/components/ExerciseStatisticsChart";
 import { apiFetch } from "~/lib/api";
 import {
   clinicianPatientsResponseSchema,
   exerciseStatisticsResponseSchema,
+  practiceReviewNotificationResponseSchema,
   getZodErrorMessage,
   type ClinicianPatient,
   type ExerciseStatisticsSeries,
@@ -56,8 +57,20 @@ function formatDisplayDate(dateKey: string) {
 
 export function ExerciseStatisticsPage() {
   const { isLoading, user } = useAuth();
+  const clinicianView = useRef<{
+    clinicianId: string;
+    patientId: string;
+    viewId: string;
+    recorded: boolean;
+  } | null>(null);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [sendingNotification, setSendingNotification] = useState(false);
+  const [notificationResult, setNotificationResult] = useState<{
+    patientId: string;
+    message: string;
+    error: boolean;
+  } | null>(null);
   const [patients, setPatients] = useState<ClinicianPatient[]>([]);
   const [patientsLoading, setPatientsLoading] = useState(false);
   const [selectedPatientId, setSelectedPatientId] = useState("");
@@ -70,7 +83,7 @@ export function ExerciseStatisticsPage() {
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const todayKey = getDateKeyInTimeZone(new Date(), timeZone);
   const selectableUsers = useMemo(() => {
-    if (!user || user.role !== "clinician") {
+    if (user?.role !== "clinician") {
       return [];
     }
 
@@ -84,7 +97,9 @@ export function ExerciseStatisticsPage() {
     ];
   }, [patients, user]);
   const selectedPatient = useMemo(
-    () => selectableUsers.find((patient) => patient.id === selectedPatientId) ?? null,
+    () =>
+      selectableUsers.find((patient) => patient.id === selectedPatientId) ??
+      null,
     [selectableUsers, selectedPatientId],
   );
 
@@ -119,10 +134,15 @@ export function ExerciseStatisticsPage() {
           throw new Error("Failed to fetch clinician patients");
         }
 
-        const parsed = clinicianPatientsResponseSchema.safeParse(await response.json());
+        const parsed = clinicianPatientsResponseSchema.safeParse(
+          await response.json(),
+        );
         if (!parsed.success) {
           throw new Error(
-            getZodErrorMessage(parsed.error, "Invalid clinician patients response"),
+            getZodErrorMessage(
+              parsed.error,
+              "Invalid clinician patients response",
+            ),
           );
         }
 
@@ -135,7 +155,9 @@ export function ExerciseStatisticsPage() {
           if (
             currentSelectedPatientId &&
             (currentSelectedPatientId === user.id ||
-              parsed.data.patients.some((patient) => patient.id === currentSelectedPatientId))
+              parsed.data.patients.some(
+                (patient) => patient.id === currentSelectedPatientId,
+              ))
           ) {
             return currentSelectedPatientId;
           }
@@ -168,18 +190,35 @@ export function ExerciseStatisticsPage() {
     }
 
     if (!user) {
+      clinicianView.current = null;
       setExercises([]);
       setLoading(false);
       return;
     }
 
-    const targetUserId = user.role === "clinician" ? selectedPatientId : user.id;
+    const targetUserId =
+      user.role === "clinician" ? selectedPatientId : user.id;
     if (!targetUserId) {
+      clinicianView.current = null;
       setExercises([]);
       setLoading(false);
       return;
     }
 
+    if (user.role !== "clinician" || targetUserId === user.id) {
+      clinicianView.current = null;
+    } else if (
+      clinicianView.current?.clinicianId !== user.id ||
+      clinicianView.current.patientId !== targetUserId
+    ) {
+      clinicianView.current = {
+        clinicianId: user.id,
+        patientId: targetUserId,
+        viewId: crypto.randomUUID(),
+        recorded: false,
+      };
+    }
+    const view = clinicianView.current;
     let isCancelled = false;
 
     void (async () => {
@@ -198,10 +237,15 @@ export function ExerciseStatisticsPage() {
           throw new Error("Failed to fetch exercise statistics");
         }
 
-        const parsed = exerciseStatisticsResponseSchema.safeParse(await response.json());
+        const parsed = exerciseStatisticsResponseSchema.safeParse(
+          await response.json(),
+        );
         if (!parsed.success) {
           throw new Error(
-            getZodErrorMessage(parsed.error, "Invalid exercise statistics response"),
+            getZodErrorMessage(
+              parsed.error,
+              "Invalid exercise statistics response",
+            ),
           );
         }
 
@@ -210,6 +254,27 @@ export function ExerciseStatisticsPage() {
         }
 
         setExercises(parsed.data.exercises);
+        if (view && !view.recorded) {
+          void (async () => {
+            const body = JSON.stringify({
+              userId: view.patientId,
+              viewId: view.viewId,
+            });
+            for (let attempt = 0; attempt < 2; attempt += 1) {
+              const response = await apiFetch("/api/exercise-statistics", {
+                method: "PATCH",
+                body,
+                keepalive: true,
+              }).catch(() => null);
+              if (response?.ok) {
+                view.recorded = true;
+                return;
+              }
+              if (response && response.status < 500) break;
+            }
+            console.error("Failed to record patient practice review");
+          })();
+        }
       } catch (fetchError) {
         console.error("Error fetching exercise statistics:", fetchError);
         if (isCancelled) {
@@ -257,6 +322,48 @@ export function ExerciseStatisticsPage() {
     }
   }
 
+  async function sendReviewNotification() {
+    if (
+      sendingNotification ||
+      !patients.some((patient) => patient.id === selectedPatientId)
+    )
+      return;
+    const patientId = selectedPatientId;
+    setSendingNotification(true);
+    setNotificationResult(null);
+    try {
+      const response = await apiFetch("/api/exercise-statistics", {
+        method: "POST",
+        body: JSON.stringify({
+          userId: patientId,
+          requestId: crypto.randomUUID(),
+        }),
+      });
+      if (!response.ok)
+        throw new Error("Failed to send practice review notification");
+      const result = practiceReviewNotificationResponseSchema.parse(
+        await response.json(),
+      );
+      setNotificationResult({
+        patientId,
+        message:
+          result.sent > 0
+            ? "ההתראה נשלחה למטופל/ת"
+            : "ההתראה לא נשלחה: אין למטופל/ת מכשיר עם התראות פעילות",
+        error: result.sent === 0,
+      });
+    } catch (sendError) {
+      console.error("Error sending practice review notification:", sendError);
+      setNotificationResult({
+        patientId,
+        message: "שליחת ההתראה נכשלה. נסה/י שוב.",
+        error: true,
+      });
+    } finally {
+      setSendingNotification(false);
+    }
+  }
+
   const selectedRange = useMemo(() => {
     if (dateFilter === "allTime") {
       return { startDate: null, endDate: null, isValid: true };
@@ -274,7 +381,10 @@ export function ExerciseStatisticsPage() {
       };
     }
 
-    const daysBackByFilter: Record<Exclude<DateFilterOption, "allTime" | "custom">, number> = {
+    const daysBackByFilter: Record<
+      Exclude<DateFilterOption, "allTime" | "custom">,
+      number
+    > = {
       today: 0,
       lastTwoDays: 1,
       lastWeek: 6,
@@ -300,7 +410,8 @@ export function ExerciseStatisticsPage() {
 
         const days = series.days.filter(
           (day) =>
-            day.date >= selectedRange.startDate && day.date <= selectedRange.endDate,
+            day.date >= selectedRange.startDate &&
+            day.date <= selectedRange.endDate,
         );
 
         if (days.length === 0 || !days.some((day) => day.plannedReps > 0)) {
@@ -318,7 +429,10 @@ export function ExerciseStatisticsPage() {
   }, [dateFilter, exercises, selectedRange.endDate, selectedRange.startDate]);
 
   const rangeError =
-    dateFilter === "custom" && customStartDate && customEndDate && customStartDate > customEndDate
+    dateFilter === "custom" &&
+    customStartDate &&
+    customEndDate &&
+    customStartDate > customEndDate
       ? "תאריך התחלה חייב להיות מוקדם או שווה לתאריך הסיום"
       : null;
 
@@ -372,8 +486,6 @@ export function ExerciseStatisticsPage() {
       dir="rtl"
       className="mx-auto min-h-[calc(100vh-4rem)] max-w-4xl bg-white px-4 py-6 sm:px-6"
     >
-
-
       {user?.role === "clinician" && (
         <section className="mt-6 rounded-2xl border border-gray-200 bg-white p-4 shadow-sm sm:p-6">
           <button
@@ -420,12 +532,36 @@ export function ExerciseStatisticsPage() {
               </select>
             </label>
           )}
+          <button
+            type="button"
+            onClick={() => void sendReviewNotification()}
+            disabled={
+              patientsLoading ||
+              sendingNotification ||
+              !patients.some((patient) => patient.id === selectedPatientId)
+            }
+            className="mt-4 w-full rounded-xl bg-blue-600 px-4 py-3 font-bold text-white hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {sendingNotification
+              ? "שולח התראה..."
+              : "שליחת התראה למטופל/ת שנתוני התרגול נבדקו"}
+          </button>
+          {notificationResult?.patientId === selectedPatientId && (
+            <p
+              role="status"
+              className={`mt-3 text-sm ${notificationResult.error ? "text-red-700" : "text-green-700"}`}
+            >
+              {notificationResult.message}
+            </p>
+          )}
         </section>
       )}
 
       <section className="mt-6 rounded-2xl border border-gray-200 bg-white shadow-sm">
         <div className="border-b border-gray-200 px-4 py-4 sm:px-6">
-          <h2 className="text-2xl font-bold text-gray-900">בחר תאריכי הצגת נתונים</h2>
+          <h2 className="text-2xl font-bold text-gray-900">
+            בחר תאריכי הצגת נתונים
+          </h2>
         </div>
 
         <fieldset className="divide-y divide-gray-200">
@@ -434,7 +570,9 @@ export function ExerciseStatisticsPage() {
               key={option.value}
               className="flex cursor-pointer items-center justify-between gap-4 px-4 py-4 sm:px-6"
             >
-              <span className="text-xl font-semibold text-gray-900">{option.label}</span>
+              <span className="text-xl font-semibold text-gray-900">
+                {option.label}
+              </span>
               <input
                 type="radio"
                 name="exercise-statistics-date-filter"
@@ -471,56 +609,64 @@ export function ExerciseStatisticsPage() {
               </label>
             </div>
 
-            {rangeError && <p className="mt-3 text-sm text-red-700">{rangeError}</p>}
+            {rangeError && (
+              <p className="mt-3 text-sm text-red-700">{rangeError}</p>
+            )}
           </div>
         )}
       </section>
 
-      {!loading && !error && exercises.length > 0 && !rangeError && filteredExercises.length > 0 && (
-        <section className="mt-6 rounded-2xl border border-gray-200 bg-white p-4 shadow-sm sm:p-6">
-          <div className="flex flex-col gap-1">
-            <h2 className="text-2xl font-bold text-gray-900">
-              סטטיסטיקות ביצוע תרגולים של {selectedRangeLabel}
-            </h2>
-            {selectedPatient && (
-              <p className="text-sm font-medium text-gray-700">
-                מטופל/ת נבחר/ה: {selectedPatient.username}
-              </p>
-            )}
-            <p className="text-sm text-gray-600">{selectedRangeLabel}</p>
-          </div>
-
-          <div className="mt-5 overflow-hidden rounded-2xl border border-gray-100">
-            <div className="grid grid-cols-[1.3fr_1fr_1fr] gap-4 bg-gray-50 px-4 py-3 text-sm font-bold text-gray-900 sm:grid-cols-[1.6fr_1fr_1fr] sm:px-6">
-              <p className="text-right">שם התרגיל</p>
-              <p className="text-center">חזרות שנעשו / סך החזרות</p>
-              <p className="text-center">חזרות שנעשו באחוזים</p>
+      {!loading &&
+        !error &&
+        exercises.length > 0 &&
+        !rangeError &&
+        filteredExercises.length > 0 && (
+          <section className="mt-6 rounded-2xl border border-gray-200 bg-white p-4 shadow-sm sm:p-6">
+            <div className="flex flex-col gap-1">
+              <h2 className="text-2xl font-bold text-gray-900">
+                סטטיסטיקות ביצוע תרגולים של {selectedRangeLabel}
+              </h2>
+              {selectedPatient && (
+                <p className="text-sm font-medium text-gray-700">
+                  מטופל/ת נבחר/ה: {selectedPatient.username}
+                </p>
+              )}
+              <p className="text-sm text-gray-600">{selectedRangeLabel}</p>
             </div>
 
-            <div className="divide-y divide-gray-100">
-              {exerciseSummaries.map((summary) => (
-                <div
-                  key={summary.exerciseName}
-                  className="grid grid-cols-[1.3fr_1fr_1fr] gap-4 px-4 py-3 text-lg font-semibold text-gray-900 sm:grid-cols-[1.6fr_1fr_1fr] sm:px-6"
-                >
-                  <p className="text-right">{summary.exerciseName}</p>
-                  <p className="text-center">
-                    {summary.completedReps}/{summary.plannedReps}
-                  </p>
-                  <p className="text-center">{summary.completionRate}%</p>
-                </div>
-              ))}
+            <div className="mt-5 overflow-hidden rounded-2xl border border-gray-100">
+              <div className="grid grid-cols-[1.3fr_1fr_1fr] gap-4 bg-gray-50 px-4 py-3 text-sm font-bold text-gray-900 sm:grid-cols-[1.6fr_1fr_1fr] sm:px-6">
+                <p className="text-right">שם התרגיל</p>
+                <p className="text-center">חזרות שנעשו / סך החזרות</p>
+                <p className="text-center">חזרות שנעשו באחוזים</p>
+              </div>
+
+              <div className="divide-y divide-gray-100">
+                {exerciseSummaries.map((summary) => (
+                  <div
+                    key={summary.exerciseName}
+                    className="grid grid-cols-[1.3fr_1fr_1fr] gap-4 px-4 py-3 text-lg font-semibold text-gray-900 sm:grid-cols-[1.6fr_1fr_1fr] sm:px-6"
+                  >
+                    <p className="text-right">{summary.exerciseName}</p>
+                    <p className="text-center">
+                      {summary.completedReps}/{summary.plannedReps}
+                    </p>
+                    <p className="text-center">{summary.completionRate}%</p>
+                  </div>
+                ))}
+              </div>
             </div>
-          </div>
-        </section>
-      )}
+          </section>
+        )}
 
       {loading && (
         <p className="mt-8 text-center text-lg text-gray-600">טוען נתונים...</p>
       )}
 
       {error && (
-        <p className="mt-8 rounded-md bg-red-50 p-3 text-center text-red-700">{error}</p>
+        <p className="mt-8 rounded-md bg-red-50 p-3 text-center text-red-700">
+          {error}
+        </p>
       )}
 
       {!loading && !error && exercises.length === 0 && (
@@ -531,19 +677,30 @@ export function ExerciseStatisticsPage() {
         </p>
       )}
 
-      {!loading && !error && exercises.length > 0 && !rangeError && filteredExercises.length === 0 && (
-        <p className="mt-8 text-center text-lg text-gray-600">
-          אין נתוני תרגול להצגה בטווח התאריכים שנבחר
-        </p>
-      )}
+      {!loading &&
+        !error &&
+        exercises.length > 0 &&
+        !rangeError &&
+        filteredExercises.length === 0 && (
+          <p className="mt-8 text-center text-lg text-gray-600">
+            אין נתוני תרגול להצגה בטווח התאריכים שנבחר
+          </p>
+        )}
 
-      {!loading && !error && exercises.length > 0 && !rangeError && filteredExercises.length > 0 && (
-        <div className="mt-6 flex flex-col gap-6">
-          {filteredExercises.map((series) => (
-            <ExerciseStatisticsChart key={series.exerciseName} series={series} />
-          ))}
-        </div>
-      )}
+      {!loading &&
+        !error &&
+        exercises.length > 0 &&
+        !rangeError &&
+        filteredExercises.length > 0 && (
+          <div className="mt-6 flex flex-col gap-6">
+            {filteredExercises.map((series) => (
+              <ExerciseStatisticsChart
+                key={series.exerciseName}
+                series={series}
+              />
+            ))}
+          </div>
+        )}
     </main>
   );
 }

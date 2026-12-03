@@ -2,6 +2,7 @@ import express from "express";
 import path from "node:path";
 import { callVercelApiHandler } from "./devAdapter";
 import { sendDuePracticeReminders } from "./web-push-service";
+import { REMINDER_INTERVAL_MS } from "./reminder-timing";
 import clinicianPatientsHandler from "./routes/clinician/patients";
 import patientExportHandler from "./routes/clinician/patient-export";
 import clinicianTreatmentPlanHandler from "./routes/clinician/treatment-plan";
@@ -15,6 +16,7 @@ import performedRepsHandler from "../api/performed-reps";
 import prescribedExercisesHandler from "../api/prescribed-exercises";
 import todayRepsHandler from "../api/today-reps";
 import exerciseStatisticsHandler from "../api/exercise-statistics";
+import appUsageHandler from "../api/app-usage";
 import sessionTimesHandler from "../api/session-times";
 import pushSubscriptionsHandler from "./routes/push/subscriptions";
 import pushTestHandler from "./routes/push/test";
@@ -36,6 +38,7 @@ const apiRoutes = {
   "/prescribed-exercises": prescribedExercisesHandler,
   "/today-reps": todayRepsHandler,
   "/exercise-statistics": exerciseStatisticsHandler,
+  "/app-usage": appUsageHandler,
   "/session-times": sessionTimesHandler,
   "/push-subscriptions": pushSubscriptionsHandler,
   "/push-test": pushTestHandler,
@@ -81,13 +84,19 @@ async function tick() {
     running = false;
   }
 }
-const timer = setInterval(() => {
-  void tick();
-}, 15000);
-void tick();
+let timer: ReturnType<typeof setTimeout> | undefined;
+function scheduleNextReminderCheck() {
+  const untilNextQuarter =
+    REMINDER_INTERVAL_MS - (Date.now() % REMINDER_INTERVAL_MS);
+  timer = setTimeout(() => {
+    scheduleNextReminderCheck();
+    void tick();
+  }, untilNextQuarter);
+}
+if (process.env.ENABLE_PUSH_SCHEDULER === "true") scheduleNextReminderCheck();
 for (const signal of ["SIGTERM", "SIGINT"] as const)
   process.on(signal, () => {
-    clearInterval(timer);
+    clearTimeout(timer);
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(1), 10000).unref();
   });

@@ -125,12 +125,13 @@ export function ExerciseDescriptionPage() {
   }, [user?.gender]);
 
   const renderedExerciseDescription = useMemo(() => {
-    if (!exerciseTemplate) return "";
+    if (!exerciseTemplate || !prescribedExercise) return "";
     return applyGenderToText(
       exerciseTemplate.exTextDescriptionTemplate,
       gender,
+      prescribedExercise.recomendedVAS,
     );
-  }, [exerciseTemplate, gender]);
+  }, [exerciseTemplate, gender, prescribedExercise]);
 
   if (loading) {
     return (
@@ -210,7 +211,11 @@ export function ExerciseDescriptionPage() {
       />
 
       <img
-        src={exerciseTemplate.exImage}
+        src={
+          prescribedExercise.position === "תוך כדי הליכה"
+            ? exerciseTemplate.walkingImage ?? exerciseTemplate.exImage
+            : exerciseTemplate.exImage
+        }
         alt={`איור עבור ${prescribedExercise.exerciseName}`}
         className="mt-10 w-full rounded-md object-contain"
       />
