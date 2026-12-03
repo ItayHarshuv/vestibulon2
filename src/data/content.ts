@@ -1,3 +1,5 @@
+export const walkingPosition = "תוך כדי הליכה";
+
 export const allExPositions = [
   "ישיבה תמוכה",
   "ישיבה ללא תמיכה",
@@ -5,7 +7,7 @@ export const allExPositions = [
   "עמידה בבסיס צר",
   "עמידה על רגל אחת",
   "עמידת טנדם",
-  "תוך כדי הליכה",
+  walkingPosition,
 ] as const;
 
 export const allBackgrounds = [
@@ -58,13 +60,17 @@ export interface ExerciseContent {
   displayCircle: boolean;
 }
 
-export const exerciseTemplateNames = [
-  "VORx1",
-  "VORx2",
+export const habituationExerciseNames = [
   "הביטואציה - אופקי",
   "הביטואציה - אנכי",
   "הביטואציה עם כיפוף גו",
   "הביטואציה סיבובי",
+] as const;
+
+export const exerciseTemplateNames = [
+  "VORx1",
+  "VORx2",
+  ...habituationExerciseNames,
   "Gaze shifting",
   "Imaginary target",
   "שינויי כיוון בהליכה",

@@ -3,6 +3,7 @@ import {
   allBackgrounds,
   allExPositions,
   exerciseTemplateNames,
+  walkingPosition,
 } from "../data/content.js";
 import { walkingDirectionExercise, walkingTempoLevels } from "./workout-tempo.js";
 
@@ -349,15 +350,21 @@ export const saveTreatmentPlanBodySchema = z.preprocess(
       })
       .min(1, "At least one exercise is required")
       .superRefine((exercises, context) => {
-        exercises.forEach(({ exerciseName, metronomeBpm }, index) => {
-          if (
-            exerciseName === walkingDirectionExercise &&
-            !walkingTempoLevels.some((level) => level === metronomeBpm)
-          ) {
+        exercises.forEach(({ exerciseName, metronomeBpm, position }, index) => {
+          if (exerciseName !== walkingDirectionExercise) return;
+
+          if (!walkingTempoLevels.some((level) => level === metronomeBpm)) {
             context.addIssue({
               code: z.ZodIssueCode.custom,
               path: [index, "metronomeBpm"],
               message: "Walking direction changes require 55, 70, or 90 BPM",
+            });
+          }
+          if (position !== walkingPosition) {
+            context.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: [index, "position"],
+              message: "Walking direction changes require the walking position",
             });
           }
         });

@@ -4,13 +4,19 @@ import { useAuth } from "~/auth/AuthProvider";
 import {
   TreatmentPlanExerciseCard,
   type TreatmentPlanExerciseDraft,
+  type TreatmentPlanExerciseSettings,
 } from "~/components/TreatmentPlanExerciseCard";
 import { apiFetch } from "~/lib/api";
-import { normalizeWorkoutTempo } from "~/lib/workout-tempo";
+import {
+  normalizeWorkoutTempo,
+  walkingDirectionExercise,
+} from "~/lib/workout-tempo";
 import {
   allBackgrounds,
   allExPositions,
   exerciseTemplateNames,
+  habituationExerciseNames,
+  walkingPosition,
   type ExerciseTemplateName,
 } from "~/data/content";
 import {
@@ -23,17 +29,41 @@ import {
 
 type TabId = "patient" | "exercises" | "configure";
 
-const defaultExerciseDraft = (
-  exerciseName: ExerciseTemplateName,
-): TreatmentPlanExerciseDraft => ({
-  exerciseName,
+const defaultExerciseSettings: TreatmentPlanExerciseSettings = {
   numberOfSeconds: "",
   numberOfRepetions: "",
-  metronomeBpm: normalizeWorkoutTempo(exerciseName, 60),
+  metronomeBpm: 60,
   position: allExPositions[0],
   background: allBackgrounds[0],
   recomendedVAS: 0,
-});
+};
+
+type SelectedExercise = {
+  exerciseName: ExerciseTemplateName;
+  // Saved or manually edited fields take precedence over inherited defaults.
+  settings: Partial<TreatmentPlanExerciseSettings>;
+};
+
+function getExerciseDraft(
+  { exerciseName, settings }: SelectedExercise,
+  inheritedSettings = defaultExerciseSettings,
+): TreatmentPlanExerciseDraft {
+  const isHabituation = habituationExerciseNames.some(
+    (name) => name === exerciseName,
+  );
+  const draft = {
+    ...inheritedSettings,
+    recomendedVAS: isHabituation ? 5 : inheritedSettings.recomendedVAS,
+    ...settings,
+    exerciseName,
+  };
+  return {
+    ...draft,
+    metronomeBpm: normalizeWorkoutTempo(exerciseName, draft.metronomeBpm),
+    position:
+      exerciseName === walkingDirectionExercise ? walkingPosition : draft.position,
+  };
+}
 
 const tabs: Array<{ id: TabId; label: string }> = [
   { id: "patient", label: "בחירת מטופל/ת" },
@@ -50,12 +80,14 @@ export function ClinicianTreatmentPlanPage() {
   const [selectedPatientId, setSelectedPatientId] = useState("");
   const [planLoading, setPlanLoading] = useState(false);
   const [numberOfSessions, setNumberOfSessions] = useState<number | "">(1);
-  const [selectedExerciseNames, setSelectedExerciseNames] = useState<ExerciseTemplateName[]>(
-    [],
-  );
-  const [exerciseDrafts, setExerciseDrafts] = useState<TreatmentPlanExerciseDraft[]>([]);
+  const [selectedExercises, setSelectedExercises] = useState<SelectedExercise[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const firstExercise = selectedExercises[0];
+  const firstDraft = firstExercise ? getExerciseDraft(firstExercise) : undefined;
+  const exerciseDrafts = selectedExercises.map((exercise) =>
+    getExerciseDraft(exercise, firstDraft),
+  );
   const selectableUsers = useMemo(() => {
     if (!user || user.role !== "clinician") {
       return [];
@@ -138,8 +170,7 @@ export function ClinicianTreatmentPlanPage() {
   useEffect(() => {
     if (!selectedPatientId) {
       setNumberOfSessions("");
-      setSelectedExerciseNames([]);
-      setExerciseDrafts([]);
+      setSelectedExercises([]);
       return;
     }
 
@@ -170,35 +201,20 @@ export function ClinicianTreatmentPlanPage() {
         const { numberOfSessions: sessions, exercises } = parsed.data;
         setNumberOfSessions(sessions);
 
-        if (exercises.length > 0) {
-          const names = exercises
-            .map((exercise) => exercise.exerciseName)
-            .filter((name): name is ExerciseTemplateName =>
-              (exerciseTemplateNames as readonly string[]).includes(name),
-            );
-          setSelectedExerciseNames(names);
-          setExerciseDrafts(
-            exercises.map((exercise) => ({
-              exerciseName: exercise.exerciseName,
-              numberOfSeconds: exercise.numberOfSeconds,
-              numberOfRepetions: exercise.numberOfRepetions,
-              metronomeBpm: normalizeWorkoutTempo(exercise.exerciseName, exercise.metronomeBpm),
-              position: exercise.position,
-              background: exercise.background,
-              recomendedVAS: exercise.recomendedVAS,
-            })),
-          );
-        } else {
-          setSelectedExerciseNames([]);
-          setExerciseDrafts([]);
-        }
+        setSelectedExercises(
+          exercises.map(
+            ({ exerciseName, id: _id, prescribedExerciseId: _prescribedId, ...settings }) => ({
+              exerciseName,
+              settings,
+            }),
+          ),
+        );
       } catch (fetchError) {
         console.error("Error fetching treatment plan:", fetchError);
         if (!isCancelled) {
           setError("לא ניתן לטעון את תכנית הטיפול");
           setNumberOfSessions("");
-          setSelectedExerciseNames([]);
-          setExerciseDrafts([]);
+          setSelectedExercises([]);
         }
       } finally {
         if (!isCancelled) {
@@ -212,30 +228,31 @@ export function ClinicianTreatmentPlanPage() {
     };
   }, [selectedPatientId]);
 
-  useEffect(() => {
-    setExerciseDrafts((currentDrafts) => {
-      const draftsByName = new Map(
-        currentDrafts.map((draft) => [draft.exerciseName, draft]),
-      );
-
-      return selectedExerciseNames.map((exerciseName) => {
-        const existing = draftsByName.get(exerciseName);
-        if (existing) {
-          return existing;
-        }
-
-        return defaultExerciseDraft(exerciseName);
-      });
-    });
-  }, [selectedExerciseNames]);
-
   function toggleExerciseSelection(exerciseName: ExerciseTemplateName) {
-    setSelectedExerciseNames((current) => {
-      if (current.includes(exerciseName)) {
-        return current.filter((name) => name !== exerciseName);
+    setSelectedExercises((current) => {
+      const selectedIndex = current.findIndex(
+        (exercise) => exercise.exerciseName === exerciseName,
+      );
+      if (selectedIndex === -1) {
+        return [...current, { exerciseName, settings: {} }];
       }
 
-      return [...current, exerciseName];
+      const remaining = current.filter(
+        (exercise) => exercise.exerciseName !== exerciseName,
+      );
+      const [previousFirst] = current;
+      const [nextFirst, ...rest] = remaining;
+      if (selectedIndex === 0 && previousFirst && nextFirst) {
+        return [
+          {
+            ...nextFirst,
+            settings: getExerciseDraft(nextFirst, getExerciseDraft(previousFirst)),
+          },
+          ...rest,
+        ];
+      }
+
+      return remaining;
     });
   }
 
@@ -320,7 +337,7 @@ export function ClinicianTreatmentPlanPage() {
   }
 
   const canProceedToExercises = Boolean(selectedPatientId);
-  const canProceedToConfigure = selectedExerciseNames.length > 0;
+  const canProceedToConfigure = selectedExercises.length > 0;
 
   return (
     <main
@@ -451,7 +468,7 @@ export function ClinicianTreatmentPlanPage() {
                 <span className="text-lg font-semibold text-gray-900">{exerciseName}</span>
                 <input
                   type="checkbox"
-                  checked={selectedExerciseNames.includes(exerciseName)}
+                  checked={selectedExercises.some((exercise) => exercise.exerciseName === exerciseName)}
                   onChange={() => toggleExerciseSelection(exerciseName)}
                   className="h-6 w-6 rounded border-gray-400 text-blue-500 focus:ring-blue-500"
                 />
@@ -491,10 +508,12 @@ export function ClinicianTreatmentPlanPage() {
                 key={exercise.exerciseName}
                 exercise={exercise}
                 exerciseIndex={index}
-                onChange={(nextExercise) => {
-                  setExerciseDrafts((currentDrafts) =>
-                    currentDrafts.map((draft, draftIndex) =>
-                      draftIndex === index ? nextExercise : draft,
+                onChange={(settings) => {
+                  setSelectedExercises((current) =>
+                    current.map((selected) =>
+                      selected.exerciseName === exercise.exerciseName
+                        ? { ...selected, settings: { ...selected.settings, ...settings } }
+                        : selected,
                     ),
                   );
                 }}
